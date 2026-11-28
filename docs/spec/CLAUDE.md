@@ -1,6 +1,6 @@
 # CLAUDE.md — Hướng dẫn cho coding agent
 
-Bạn đang xây **AI Agent tự động hóa IT Service Desk cấp 1 với Human-in-the-Loop** (đồ án tốt nghiệp, ĐH FPT, mục tiêu 8,5+). Thư mục này là toàn bộ đặc tả. **Không đọc hết một lần** (~1 MB). Đọc theo phase như mục 3.
+Bạn đang xây **AI Agent tự động hóa IT Service Desk cấp 1 với Human-in-the-Loop** (đồ án tốt nghiệp, ĐH FPT). Thư mục này là toàn bộ đặc tả. **Không đọc hết một lần** (~1 MB). Đọc theo phase như mục 3.
 
 ## 1. Nguồn sự thật và thứ tự ưu tiên
 

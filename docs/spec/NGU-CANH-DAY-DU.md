@@ -41,7 +41,6 @@
 | **Nhóm** | 4 thành viên (TV1–TV4) |
 | **Trường** | Đại học FPT, chuyên ngành Trí tuệ nhân tạo |
 | **Hướng** | Ứng dụng (không phải nghiên cứu thuần) |
-| **Mục tiêu điểm** | 8,5+ |
 | **Thời lượng** | 10 tuần |
 
 **Lưu ý:** có phương án đổi tên thành *"Risk-Aware Agentic AI for Level-1 IT Service Desk Automation with Human-in-the-Loop"* để làm rõ đóng góp, nhưng **chưa chốt**. Tên hiện tại vẫn là bản đã submit trên Edunext.
@@ -360,7 +359,7 @@ Quy trình gán nhãn: TV3+TV4 lượt 1 → TV1 lượt 2 độc lập → tín
 | **TV1** | M1, M2 + **chạy thực nghiệm tuần 8** | Người thiết kế không tự chấm điểm mình |
 | **TV2** | M3, M4, M6, M7 | Hạ tầng, ít phụ thuộc người khác |
 | **TV3** | **M5** + chịu trách nhiệm bộ dữ liệu | Phần đóng góp chính |
-| **TV4** | Hỗ trợ TV3 xây bộ dữ liệu | TV4 năng lực yếu hơn, việc đặt ngoài đường găng |
+| **TV4** | Hỗ trợ TV3 xây bộ dữ liệu | Việc đặt ngoài đường găng |
 
 TV1 và TV2 review chéo phần của TV3–TV4.
 
