@@ -33,6 +33,8 @@ D-53, D-69, D-70).
 
 ### 1.2. `intent-clf` — điểm loại yêu cầu ở B3, bản `v3.1-seed42-st`
 
+**Đã gỡ khỏi hệ thống 07/12, D-103** — bảng dưới giữ làm lịch sử.
+
 | Mục | Giá trị | Nguồn |
 |---|---|---|
 | Model nền | `FacebookAI/xlm-roberta-base` (giấy phép MIT); 5 nhãn `account`, `vpn`, `software`, `access`, `out_of_scope`; đầu chuỗi + gắn thẻ span (`B-/I-REQ`, `B-/I-MEN`, `B-/I-CTX`) | `inference_config.json` |

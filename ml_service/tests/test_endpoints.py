@@ -70,29 +70,23 @@ def test_a5_rerank_scores_in_order_and_unit_interval(client: TestClient, auth: d
 # ---- a7: classify ----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["/classify", "/classify_intent"])
-def test_a7_classifiers_model_missing(client: TestClient, auth: dict[str, str], path: str) -> None:
-    r = client.post(path, json={"text": "đặt lại mật khẩu"}, headers=auth)
+def test_a7_classifier_model_missing(client: TestClient, auth: dict[str, str]) -> None:
+    r = client.post("/classify", json={"text": "đặt lại mật khẩu"}, headers=auth)
     assert r.status_code == 503 and r.json() == {"error": "model_missing"}
-    assert client.post(path, json={}, headers=auth).status_code == 422  # body kiểm trước 503
+    assert client.post("/classify", json={}, headers=auth).status_code == 422  # body kiểm trước 503
 
 
-def test_a7_intent_missing_when_loader_has_no_intent(
-    settings: MlSettings, loader: FakeLoader, auth: dict[str, str]
-) -> None:
-    """Gói 2 (D-53) — đổi có chủ ý: loader THẬT giờ nạp model khi đặt INTENT_MODEL_DIR (`test_intent*.py`); 503 là do loader
-    không trả model intent (`Models.intent is None`), không còn do route luôn 503."""
-    settings.models_dir.mkdir(parents=True)
-    present = settings.model_copy(update={"intent_model_dir": settings.models_dir})
-    with TestClient(create_app(present, loader=loader)) as c:
-        assert c.post("/classify_intent", json={"text": "x"}, headers=auth).status_code == 503
-        assert c.get("/health").json()["models"]["intent"] == "missing"
+def test_d103_only_known_routes(client: TestClient) -> None:
+    """D-103 (07/12): model intent đã gỡ — ml-service chỉ còn đúng các route này (thêm route mới phải sửa test)."""
+    paths = set(client.app.openapi()["paths"])  # type: ignore[attr-defined]
+    assert paths == {"/health", "/embed", "/rerank", "/count_tokens", "/classify"}
 
 
 def test_a7_health_reports_missing_classifiers(client: TestClient) -> None:
     body = client.get("/health").json()
     assert body["status"] == "ok"
-    assert body["models"]["injection"] == "missing" and body["models"]["intent"] == "missing"
+    assert body["models"]["injection"] == "missing"
+    assert set(body["models"]) == {"embed", "rerank", "injection"}  # D-103: không còn khoá model intent
     assert body["models"]["embed"] == {"repo": "BAAI/bge-m3", "revision": REV_E, "dim": 4}
     assert body["models"]["rerank"]["revision"] == REV_R
 

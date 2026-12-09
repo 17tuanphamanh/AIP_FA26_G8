@@ -176,18 +176,19 @@ async def test_registry_outside_turn_unchanged() -> None:
     assert [t for t, _ in handler.seen] == [5.0, 5.0, 5.0] and clock.sleeps == [1.0, 2.0]
 
 
-# ---- MlClient (B2 L3, B3, B8 embed/rerank) ---------------------------------------------------------------------------
+# ---- MlClient (B2 L3, B8 embed/rerank) ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_ml_caps_timeout_and_raises_instead_of_error_result() -> None:
     clock = FakeClock()
-    ml = FakeMlService().slow("classify_intent", 99, times=3)
+    # D-103: trước dùng endpoint intent đã gỡ (timeout 2 s, có thử lại) — nay `/embed` (5 s, có thử lại khi timeout), lượt 6 s
+    ml = FakeMlService().slow("embed", 99, times=3)
     client = ml.client(clock)
-    with turn(clock, 3.0) as d, pytest.raises(TurnBudgetExceeded):
-        await client.classify_intent("vpn lỗi")
-    seen = [(t, at) for ep, t, at in ml.seen if ep == "classify_intent"]
-    assert [t for t, _ in seen] == [2.0]  # timeout riêng 2 s; sau đó backoff 1 s ≥ còn 1 s → dừng, không MlResult lỗi
+    with turn(clock, 6.0) as d, pytest.raises(TurnBudgetExceeded):
+        await client.embed(["vpn lỗi"])
+    seen = [(t, at) for ep, t, at in ml.seen if ep == "embed"]
+    assert [t for t, _ in seen] == [5.0]  # timeout riêng 5 s; sau đó backoff 1 s ≥ còn 1 s → dừng, không MlResult lỗi
     assert all(t is not None and at is not None and t <= usable_at(d, at) + 1e-9 for t, at in seen)
 
 
@@ -196,7 +197,7 @@ async def test_ml_timeout_shrinks_to_remaining() -> None:
     clock = FakeClock()
     ml = FakeMlService()
     with turn(clock, 1.5):
-        r = await ml.client(clock).classify_intent("vpn lỗi")
+        r = await ml.client(clock).classify("vpn lỗi")  # D-103: trước là endpoint intent đã gỡ (cùng timeout 2 s, model_missing)
     assert r.error == "model_missing"
     assert [t for _, t, _ in ml.seen] == [1.5]
 

@@ -247,7 +247,7 @@ def test_routes_marker() -> None:
 
 
 def test_metrics_models_match_constants() -> None:
-    assert len(BUSINESS_METRICS) == 10 and len(OWN_KEYS) == 3 and len(AI_METRICS) == 14  # quét rỗng thì đỏ
+    assert len(BUSINESS_METRICS) == 10 and len(OWN_KEYS) == 3 and len(AI_METRICS) == 13  # quét rỗng thì đỏ (D-103: 14 → 13)
     assert set(BusinessAllMetrics.model_fields) == set(BUSINESS_METRICS)
     assert set(BusinessOwnMetrics.model_fields) == set(OWN_KEYS)
     assert set(AiMetrics.model_fields) == set(AI_METRICS)

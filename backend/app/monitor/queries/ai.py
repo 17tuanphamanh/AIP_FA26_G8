@@ -38,8 +38,8 @@ from app.monitor.window import VN_TZ, day_start
 AI_METRICS: tuple[str, ...] = (
     "tokens_per_ticket", "cost_per_day", "latency_p95_by_step", "cache_hit_rate", "json_invalid_first_try_rate",
     "fallback_rate", "e2_llm_count", "e9_count", "b2_llm_rate", "intent_filter_fallback_rate", "b3_llm_rate",
-    "intent_model_version", "multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn",
-)  # fmt: skip
+    "multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn",
+)  # fmt: skip  # D-103: bỏ `intent_model_version` (model intent đã gỡ; cột lineage giữ nguyên)
 P95 = 0.95
 # B1: cửa sổ lá + nguồn ticket (`common.only_sources`; không đặt → đủ 3 nguồn như trước). Tham số: `leaf_params`.
 _LEAF_WINDOW = f"{LEAF_WINDOW} AND {LEAF_SOURCE}"
@@ -202,17 +202,6 @@ async def b3_llm_rate(conn: AsyncConnection, frm: datetime, to: datetime) -> flo
     )
 
 
-async def intent_model_version(conn: AsyncConnection, frm: datetime, to: datetime) -> str | None:
-    """`detail.model_version` của dòng B3/B4 mới nhất có giá trị; không có (ml-service `model_missing`) → None — chỉ số
-    vẫn ready, không vào `unavailable` (Q-M9-A2-1)."""
-    result = await conn.execute(text(
-        f"SELECT a.detail->>'model_version' FROM audit_logs a JOIN {V_LEAF} t ON t.ticket_id = a.ticket_id "
-        f"WHERE {_LEAF_WINDOW} AND {_B3_STEPS} AND a.detail->>'model_version' IS NOT NULL "
-        "ORDER BY a.created_at DESC, a.log_id DESC LIMIT 1"
-    ), leaf_params(frm, to))  # fmt: skip
-    value: str | None = result.scalar_one_or_none()
-    return value
-
 
 async def multi_intent_first_stop_to_reply_s(conn: AsyncConnection, frm: datetime, to: datetime) -> float | None:
     """Câu nhiều ý (P9 §5.2, D-31; F12 #45): trung vị (`percentile_cont(0.5)`, nội suy) theo ticket CHA của số giây từ khi con
@@ -247,7 +236,6 @@ QUERIES: Mapping[str, Callable[..., Awaitable[Any]] | None] = {
     "b2_llm_rate": b2_llm_rate,
     "intent_filter_fallback_rate": intent_filter_fallback_rate,
     "b3_llm_rate": b3_llm_rate,
-    "intent_model_version": intent_model_version,
     "multi_intent_first_stop_to_reply_s": multi_intent_first_stop_to_reply_s,  # F12 (D-31)
     "multi_intent_messages_per_turn": None,  # D-31: cần lượt của ticket cha (D-30) — pending `d30_parent_turns`
 }

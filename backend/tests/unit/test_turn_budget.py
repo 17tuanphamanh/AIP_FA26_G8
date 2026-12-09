@@ -33,15 +33,14 @@ def _retry_worst(timeout_s: float) -> float:
 
 
 def first_turn_ceilings() -> dict[str, float]:
-    """Lượt `submit` cuối 3f: B1 (AD) → B2 (ml classify → L4 fast) → B3 (ml classify_intent → LLM fast) → B6 (3 tool
-    VPN SONG SONG = một trần) → B8 (RAG) → … (B10/B11 thêm ở 3g). Trần riêng, CHƯA tính hạn lượt."""
+    """Lượt `submit` cuối 3f: B1 (AD) → B2 (ml classify → L4 fast) → B3 (LLM fast — D-103: không còn lời gọi ml của B3) → B6
+    (3 tool VPN SONG SONG = một trần) → B8 (RAG) → … (B10/B11 thêm ở 3g). Trần riêng, CHƯA tính hạn lượt."""
     settings = _settings()
     fast = load_llm_config(CONFIG / "llm.yaml").roles["fast"]
     return {
         "B1 ad_get_user": _retry_worst(READ_TIMEOUT_S),
         "B2 L3 ml classify": _retry_worst(ML_TIMEOUT_S["classify"]),
         "B2 L4 b02_injection_judge (fast deadline_s)": fast.deadline_s,
-        "B3 ml classify_intent": _retry_worst(ML_TIMEOUT_S["classify_intent"]),
         "B3 b03_classify (fast deadline_s)": fast.deadline_s,
         "B6 3 tool VPN song song": _retry_worst(READ_TIMEOUT_S),
         "B8 rag_deadline_s": settings.rag_deadline_s,
@@ -85,13 +84,13 @@ def reply_turn_ceilings() -> dict[str, float]:
 def test_budget_items_come_from_constants() -> None:
     budget = first_turn_ceilings()
     assert budget["B1 ad_get_user"] == 18.0 and budget["B2 L3 ml classify"] == 9.0  # 3·5+1+2, 3·2+1+2
-    assert len(budget) == 7
+    assert len(budget) == 6  # D-103: bỏ mục lời gọi ml của B3 (model intent, 9 s)
 
 
 def test_turn_budget_is_what_keeps_first_turn_below_stale() -> None:
     s = _settings()
     total = sum(first_turn_ceilings().values())
-    assert total >= s.worker_stale_turn_seconds  # 194 s: trần riêng từng lời gọi KHÔNG đủ (lý do của 9.0)
+    assert total >= s.worker_stale_turn_seconds  # 185 s (D-103: 194 − 9): trần riêng từng lời gọi KHÔNG đủ (lý do của 9.0)
     bound = min(total, s.turn_budget_s)  # mọi lời gọi bị cắt tới hạn lượt − biên (hành vi: test_turn_deadline, f19)
     assert bound < s.worker_stale_turn_seconds
     # sau khi hết hạn còn goto E2 + B20 (DB, không gọi ra ngoài) — phải xong trước khi worker coi là dở dang
@@ -108,23 +107,23 @@ def test_every_single_call_fits_a_fresh_turn() -> None:
 
 
 def test_3g_info_path_is_bounded_by_turn_budget() -> None:
-    """3g: đường B8 → B10 cộng thêm 145 s trần riêng (fast 45 + RAG 50 + strong 50) — tổng 339 s, chỉ hạn lượt giữ lượt
+    """3g: đường B8 → B10 cộng thêm 145 s trần riêng (fast 45 + RAG 50 + strong 50) — tổng 330 s (D-103), chỉ hạn lượt giữ lượt
     dưới ngưỡng stale (hành vi: g22 ở `test_b10_route.py`)."""
     s = _settings()
     budget = info_turn_ceilings()
-    assert len(budget) == 10
+    assert len(budget) == 9  # D-103
     total = sum(budget.values())
     assert total == sum(first_turn_ceilings().values()) + 145.0
     assert total >= s.worker_stale_turn_seconds and min(total, s.turn_budget_s) < s.worker_stale_turn_seconds
 
 
 def test_3g_action_and_reply_turns_are_bounded_by_turn_budget() -> None:
-    """3g DỪNG 2: lượt đầu đường hành động = lượt đầu 3f + 108 s (fast 45 + tool 18 + fast 45) = 302 s; lượt trả lời = 108 s
+    """3g DỪNG 2: lượt đầu đường hành động = lượt đầu 3f + 108 s (fast 45 + tool 18 + fast 45) = 293 s (D-103); lượt trả lời = 108 s
     (< ngưỡng stale 120 s nhưng chỉ còn 12 s biên). Hạn lượt 100 s giữ cả hai ≤ stale − 10 s cho goto E2 + B20 (hành vi: g22
     ở `test_b11_slots.py`). Trần trên, chưa đo."""
     s = _settings()
     action, reply = action_turn_ceilings(), reply_turn_ceilings()
-    assert len(action) == 10 and len(reply) == 3
+    assert len(action) == 9 and len(reply) == 3  # D-103: lượt đầu bớt 1 mục
     assert sum(action.values()) == sum(first_turn_ceilings().values()) + 108.0
     assert sum(reply.values()) == 108.0
     for total in (sum(action.values()), sum(reply.values())):
@@ -213,7 +212,6 @@ NODE_CALL_SITES: dict[tuple[str, str], int] = {
     ("b01_identity.py", "directory.call"): 1,
     ("b02_screen.py", "ml.classify"): 1,
     ("b02_screen.py", "llm.complete"): 1,
-    ("b03_classify.py", "ml.classify_intent"): 1,
     ("b03_classify.py", "llm.complete"): 1,
     ("b06_diagnose.py", "directory.call"): 1,
     ("b08_retrieve.py", "rag.retrieve"): 1,
@@ -247,7 +245,7 @@ def _node_call_sites() -> dict[tuple[str, str], int]:
 
 def test_p7_node_external_call_sites_are_registered() -> None:
     found = _node_call_sites()
-    assert sum(found.values()) >= 17  # 3.9: danh sách không rỗng (3f: 8 → 3g DỪNG 1: 11 → DỪNG 2: 14; trước 4b: 16 → 4b: 17 → D-80: 19)
+    assert sum(found.values()) >= 17  # 3.9: danh sách không rỗng (3f: 8 → 3g DỪNG 1: 11 → DỪNG 2: 14; trước 4b: 16 → 4b: 17 → D-80: 19 → D-103: 18)
     assert found == NODE_CALL_SITES
 
 

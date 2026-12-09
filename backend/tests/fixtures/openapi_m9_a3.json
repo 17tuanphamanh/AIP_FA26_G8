@@ -643,17 +643,6 @@
             ],
             "title": "B3 Llm Rate"
           },
-          "intent_model_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Intent Model Version"
-          },
           "multi_intent_first_stop_to_reply_s": {
             "anyOf": [
               {
@@ -691,7 +680,6 @@
           "b2_llm_rate",
           "intent_filter_fallback_rate",
           "b3_llm_rate",
-          "intent_model_version",
           "multi_intent_first_stop_to_reply_s",
           "multi_intent_messages_per_turn"
         ],

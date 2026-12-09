@@ -2,10 +2,9 @@
 `graph/nodes/fake/b03_classify.py`. Tách ý + ticket con (B5): Phase 5.
 
 1. `reasoning_loops + 1 > MAX_LOOPS` → E2 `max_loops_exceeded`.
-2. `deps.ml.classify_intent` — Phase 3 luôn `model_missing`; lỗi hạ tầng cũng vậy → xuống LLM. Có kết quả (model đã có) ở
-   Phase 3 VẪN xuống LLM, chỉ ghi `model_probs`/`model_version` (nhánh model + `cascade_decide`: Phase 5).
+2. D-103 (07/12): B3 không gọi model phân loại intent (đã gỡ khỏi ml-service) — LLM là lớp phân loại duy nhất.
 3. LLM fast `b03_classify` (`ClassifyOut`): `LLMSchemaError` → E2 `llm_schema_error`; `LLMUnavailable`/`LLMBudgetExceeded`
-   → E2 `llm_unavailable`; hết hạn cả lượt (ở ml hoặc LLM) → E2 `turn_budget_exceeded`.
+   → E2 `llm_unavailable`; hết hạn cả lượt → E2 `turn_budget_exceeded`.
 4. Thứ tự kiểm CỐ ĐỊNH (mỗi ca E1 đúng một `reason_detail`): không ý nào trong phạm vi → `out_of_scope` → (D-84, 12/11) câu xin
    thao tác NGƯỢC (thu hồi, khoá, báo mất máy, gỡ cài, đừng làm, huỷ — `domain/reverse_action`) mà có intent ghi → `reverse_action_requested`
    cả ticket, không tách, không slot → (12/11) có intent `account` mà câu nhắc tài khoản dịch vụ BÊN NGOÀI (Gmail, Zalo… —
@@ -65,7 +64,7 @@
    cột đóng của ticket cũ — `domain/session_memory.prior_label_hint`; không chữ người dùng/bot, không slot). Prompt đã nói "Gợi ý nhãn (nếu
    có) chỉ để tham khảo" — không đổi prompt. Audit điểm log 1 thêm cờ `follows_ticket` (bool, không id).
 
-Điểm log 1 ở MỌI nhánh (kể cả lỗi) qua `audit_detail`: lớp, intent, confidence, prompt id@version, lỗi ml/LLM (tên lớp),
+Điểm log 1 ở MỌI nhánh (kể cả lỗi) qua `audit_detail`: lớp, intent, confidence, prompt id@version, lỗi LLM (tên lớp),
 slot bị bỏ (chỉ key đã khai báo — Q-3f-5), `slot_fact_collision`, `span_not_in_text`. KHÔNG có câu người dùng hay giá trị
 slot. E1 ghi `step="B4"`, còn lại `"B3"`. Không `except Exception` — lỗi khác (`ScriptExhausted`, `MlContractError`…) → E9.
 """
@@ -111,8 +110,8 @@ class SplitChanged(RuntimeError):
 
 def _point1() -> dict[str, Any]:
     return {
-        "layer": None, "intent": None, "confidence": None, "is_multi": None, "model_probs": None,
-        "model_version": None, "prompt": None, "ml_error": None, "llm_error": None, "span_not_in_text": False,
+        "layer": None, "intent": None, "confidence": None, "is_multi": None, "prompt": None, "llm_error": None,
+        "span_not_in_text": False,
         "other_target_mention": False, "other_target_reason": None, "request_trimmed": False, **audit_dropped({}, frozenset()),
         "follows_ticket": False,  # Q13b (D-79): ticket mở từ "Hỏi tiếp" (có gợi ý loại việc trước) — chỉ cờ, không id/chữ
         "reverse_action": None,  # D-84: nhãn loại thao tác ngược (lost_device, compromised, revoke, lock, negate, cancel, uninstall)
@@ -138,8 +137,8 @@ def make(deps: NodeDeps) -> NodeFn:
             )  # fmt: skip
         try:
             return await _classify(state, loops, info)
-        except TurnBudgetExceeded:  # 9.0: ml hoặc LLM — không cho qua, không E9
-            info["llm_error" if info["layer"] == "llm" else "ml_error"] = "TurnBudgetExceeded"
+        except TurnBudgetExceeded:  # 9.0: LLM (hoặc đọc store báo trùng) — không cho qua, không E9
+            info["llm_error"] = "TurnBudgetExceeded"
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B3", event="turn_budget_exceeded", audit_detail=info,
                 exit_code=ExitCode.E2.value, reasoning_loops=loops, escalation_reason_detail="turn_budget_exceeded",
@@ -147,10 +146,6 @@ def make(deps: NodeDeps) -> NodeFn:
 
     async def _classify(state: Any, loops: int, info: dict[str, Any]) -> dict[str, Any]:
         text = l0(state["redacted_request"])
-        r = await deps.ml.classify_intent(text)
-        info["ml_error"] = r.error
-        if r.data is not None:  # Phase 3: không tới (model_missing) — có model thì chỉ ghi, vẫn xuống LLM
-            info["model_probs"], info["model_version"] = dict(r.data.probs), r.data.version
         info["layer"] = "llm"
         request, keep = _llm_request(state, text)
         try:

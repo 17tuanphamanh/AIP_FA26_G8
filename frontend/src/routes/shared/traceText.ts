@@ -61,15 +61,11 @@ export const screenLayer = (s: ScreenInfo): string | null => (s.layer === null ?
 
 export function classifyLine(c: ClassifyInfo): string {
   const parts: string[] = [];
-  if (c.confidence !== null) parts.push(`LLM ${formatProb(c.confidence)}`);
-  const model = c.intent !== null && c.model_probs !== null ? ownProb(c.model_probs, c.intent) : null;
-  if (model !== null) parts.push(`model ${formatProb(model)}`);
+  if (c.confidence !== null) parts.push(`LLM ${formatProb(c.confidence)}`); // D-103: không còn điểm model intent
   const head = `Phân loại: ${c.intent === null ? "chưa rõ" : nhanIT("loai_yeu_cau", c.intent).nhan}`;
   const multi = c.is_multi ? " · nhiều ý" : "";
   return `${head}${parts.length ? ` — ${parts.join(", ")}` : ""}${multi}`;
 }
-
-const ownProb = (probs: Record<string, number>, key: string): number | null => (Object.hasOwn(probs, key) ? probs[key]! : null);
 
 const DECISION: Record<string, string> = {
   allow: "tự xử lý",

@@ -175,7 +175,6 @@ class AiMetrics(_Metrics):
     b2_llm_rate: float | None
     intent_filter_fallback_rate: float | None
     b3_llm_rate: float | None
-    intent_model_version: str | None
     multi_intent_first_stop_to_reply_s: float | None
     multi_intent_messages_per_turn: float | None
 

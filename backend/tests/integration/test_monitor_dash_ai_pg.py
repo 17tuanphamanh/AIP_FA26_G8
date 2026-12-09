@@ -257,19 +257,6 @@ async def test_b3_llm_rate_counts_b4(rw: AsyncEngine, mon: AsyncEngine) -> None:
 
 
 @pytest.mark.asyncio
-async def test_intent_model_version_latest_non_null(rw: AsyncEngine, mon: AsyncEngine) -> None:
-    """B3 v1 (01:00), B4 v2 (02:00), B3 NULL (03:00), B2 `x` (04:00, step khác) → "v2". Ngày không có → None."""
-    async with rw.begin() as conn:
-        leaf = await seed.leaf_ticket(conn, created_at=at(13))
-        await audit(conn, leaf, "B3", "intent_classified", at(13, 1), layer="llm", model_version="v1")
-        await audit(conn, leaf, "B4", "intent_low_confidence", at(13, 2), layer="llm", model_version="v2")
-        await audit(conn, leaf, "B3", "intent_classified", at(13, 3), layer="llm", model_version=None)
-        await audit(conn, leaf, "B2", "screened", at(13, 4), model_version="x")
-    assert await q(mon, ai.intent_model_version, 13) == "v2"
-    assert await q(mon, ai.intent_model_version, 14) is None
-
-
-@pytest.mark.asyncio
 async def test_zero_denominator_none(mon: AsyncEngine) -> None:
     """Ngày 15 trống: tỉ lệ + `tokens_per_ticket` → None (không 0); đếm → 0; latency → {}; cost → 2 ngày VN giao với
     ngày UTC, đều 0,0."""
@@ -277,7 +264,7 @@ async def test_zero_denominator_none(mon: AsyncEngine) -> None:
         got = await ai.ai_metrics(conn, *win(15))
     for key in (
         "tokens_per_ticket", "cache_hit_rate", "json_invalid_first_try_rate", "fallback_rate", "b2_llm_rate",
-        "intent_filter_fallback_rate", "b3_llm_rate", "intent_model_version", "multi_intent_first_stop_to_reply_s",
+        "intent_filter_fallback_rate", "b3_llm_rate", "multi_intent_first_stop_to_reply_s",
     ):  # fmt: skip
         assert got.values[key] is None, key
     assert (got.values["e2_llm_count"], got.values["e9_count"]) == (0, 0)
@@ -289,9 +276,10 @@ async def test_zero_denominator_none(mon: AsyncEngine) -> None:
 @pytest.mark.asyncio
 async def test_parent_with_llm_calls_excluded(rw: AsyncEngine, mon: AsyncEngine) -> None:
     """D-30 lớp 1 — cha kết cục KHÁC con và mang mọi nguồn A2 với số "xấu": lời gọi 2000 token / cache / JSON lỗi /
-    fallback / 5 USD, span 9999 ms, B2 llm, B3 llm, B8 fallback, model_version mới hơn, E2 `llm_unavailable` (cha 1)
+    fallback / 5 USD, span 9999 ms, B2 llm, B3 llm, B8 fallback, E2 `llm_unavailable` (cha 1)
     và E9 (cha 2). 2 con đã xong: mỗi con 1 lời gọi 10+10 token, 0,1 USD, không cache/fallback, JSON đúng; span 100 ms;
-    B2 classifier; B3 `model`; B8 false. Chỉ lá: mọi tỉ lệ 0,0, token 20, p95 100, E2/E9 0, model "child-v", cost 0,2.
+    B2 classifier; B3 `model`; B8 false. Chỉ lá: mọi tỉ lệ 0,0, token 20, p95 100, E2/E9 0, cost 0,2 (D-103: bỏ chỉ số phiên bản
+    model intent).
     Đọc cả cha thì mọi số đều lệch → đỏ."""
     async with rw.begin() as conn:
         p1, kids = await seed.parent_with_children(
@@ -306,13 +294,13 @@ async def test_parent_with_llm_calls_excluded(rw: AsyncEngine, mon: AsyncEngine)
         )  # fmt: skip
         await node_span(conn, p1, at(16), "node:b02_screen", 9999)
         await audit(conn, p1, "B2", "screened", at(16), **b2("llm"))
-        await audit(conn, p1, "B3", "intent_classified", at(16, 3), layer="llm", model_version="parent-v")
+        await audit(conn, p1, "B3", "intent_classified", at(16, 3), layer="llm")
         await audit(conn, p1, "B8", "retrieved", at(16), intent_filter_fallback=True)
         for kid in kids:
             await seed.llm_call_for(conn, kid, created_at=at(16), tokens_in=10, tokens_out=10, cost_usd=0.1)
             await node_span(conn, kid, at(16), "node:b02_screen", 100)
             await audit(conn, kid, "B2", "screened", at(16), **b2("classifier"))
-            await audit(conn, kid, "B3", "intent_classified", at(16, 2), layer="model", model_version="child-v")
+            await audit(conn, kid, "B3", "intent_classified", at(16, 2), layer="model")
             await audit(conn, kid, "B8", "retrieved", at(16), intent_filter_fallback=False)
     async with mon.connect() as conn:
         got = (await ai.ai_metrics(conn, *win(16))).values
@@ -322,7 +310,6 @@ async def test_parent_with_llm_calls_excluded(rw: AsyncEngine, mon: AsyncEngine)
         assert got[key] == 0.0, key
     assert got["latency_p95_by_step"] == {"node:b02_screen": pytest.approx(100.0)}
     assert (got["e2_llm_count"], got["e9_count"]) == (0, 0)
-    assert got["intent_model_version"] == "child-v"
     assert [round(d.cost_usd, 6) for d in got["cost_per_day"]] == [0.2, 0.0]
 
 
@@ -353,19 +340,17 @@ async def test_running_leaf_scope(rw: AsyncEngine, mon: AsyncEngine) -> None:
 
 @pytest.mark.asyncio
 async def test_ai_metrics_all_keys_and_unavailable(rw: AsyncEngine, mon: AsyncEngine) -> None:
-    """Đủ 14 khóa; chỉ `multi_intent_messages_per_turn` vào `unavailable` (None) — F12: `first_stop` ready, ngày không có
-    cha → None nhưng KHÔNG vào `unavailable`. `intent_model_version` None (Phase 3–4, model_missing) nhưng KHÔNG vào
-    `unavailable` (Q-M9-A2-1)."""
+    """Đủ 13 khóa (D-103: bỏ `intent_model_version`); chỉ `multi_intent_messages_per_turn` vào `unavailable` (None) — F12:
+    `first_stop` ready, ngày không có cha → None nhưng KHÔNG vào `unavailable`."""
     async with rw.begin() as conn:
         leaf = await seed.leaf_ticket(conn, created_at=at(17))
-        await audit(conn, leaf, "B3", "intent_classified", at(17), layer="llm", model_version=None)
+        await audit(conn, leaf, "B3", "intent_classified", at(17), layer="llm")
     async with mon.connect() as conn:
         got = await ai.ai_metrics(conn, *win(17))
     assert list(got.values) == list(ai.AI_METRICS)
     assert got.unavailable == PENDING
     for key in PENDING:
         assert got.values[key] is None
-    assert got.values["intent_model_version"] is None
     assert got.values["multi_intent_first_stop_to_reply_s"] is None
     assert got.values["b3_llm_rate"] == 1.0
 
@@ -441,7 +426,7 @@ async def test_ai_metrics_key_to_function(rw: AsyncEngine, mon: AsyncEngine) -> 
             await audit(conn, leaf, "B8", "retrieved", at(2), intent_filter_fallback=flag)
         for layer in ("llm", "llm", "model", "model"):
             await audit(conn, leaf, "B3", "intent_classified", at(2), layer=layer)
-        await audit(conn, leaf, "B3", "intent_classified", at(2, 3), layer="model", model_version="v-r26")
+        await audit(conn, leaf, "B3", "intent_classified", at(2, 3), layer="model")
         await node_span(conn, leaf, at(2), "node:b02_screen", 123)
         await e_leaf(conn, at(2), "E2", "llm_unavailable")
         await e_leaf(conn, at(2), "E2", "llm_unavailable")
@@ -459,7 +444,6 @@ async def test_ai_metrics_key_to_function(rw: AsyncEngine, mon: AsyncEngine) -> 
     assert values["intent_filter_fallback_rate"] == pytest.approx(0.6)
     assert values["b3_llm_rate"] == pytest.approx(0.4)
     assert (values["e2_llm_count"], values["e9_count"]) == (2, 1)
-    assert values["intent_model_version"] == "v-r26"
     assert values["latency_p95_by_step"] == {"node:b02_screen": pytest.approx(123.0)}
     assert values["multi_intent_first_stop_to_reply_s"] == pytest.approx(42.0)
     day = datetime(2030, 1, 1, 17, tzinfo=UTC)  # 02/01 00:00 VN
@@ -563,37 +547,6 @@ async def test_call_rates_leaf_window(
         await seed.llm_call_for(conn, to_leaf, created_at=inside, **miss)
         await seed.llm_call_for(conn, before_leaf, created_at=inside, **miss)
     assert await q(mon, fn, day, 3) == pytest.approx(1.0)
-
-
-@pytest.mark.asyncio
-async def test_intent_model_version_leaf_window(rw: AsyncEngine, mon: AsyncEngine) -> None:
-    """R26b-2: cửa sổ theo LÁ, hai chiều. Cửa sổ ngày 16/03 UTC. Lá đúng `frm`: dòng B3 `model_version="v-in"` ghi SAU `to` →
-    tính. Lá đúng `to` và lá trước `frm` 1 giờ: dòng B3 `"v-out"` ghi trong cửa sổ → không tính. Kỳ vọng "v-in"; lọc theo
-    `a.created_at` ra "v-out"."""
-    frm, to = win(16, 3)
-    t_frm, t_to, t_before, inside, after = _leaf_times(frm, to)
-    async with rw.begin() as conn:
-        in_leaf, to_leaf, before_leaf = await done(conn, t_frm), await done(conn, t_to), await done(conn, t_before)
-        await audit(conn, in_leaf, "B3", "intent_classified", after, layer="llm", model_version="v-in")
-        await audit(conn, to_leaf, "B3", "intent_classified", inside, layer="llm", model_version="v-out")
-        await audit(conn, before_leaf, "B3", "intent_classified", inside, layer="llm", model_version="v-out")
-    assert await q(mon, ai.intent_model_version, 16, 3) == "v-in"
-
-
-@pytest.mark.asyncio
-async def test_intent_model_version_leaf_window_newest_out(rw: AsyncEngine, mon: AsyncEngine) -> None:
-    """R26b-2, chiều còn lại (review PR #30, 8): dòng của lá NGOÀI cửa sổ MỚI HƠN dòng của lá trong cửa sổ. Cửa sổ ngày 18/03
-    UTC. Lá đúng `frm`: B3 `"v-in-18"` lúc `frm + 1h`. Lá đúng `to` và lá trước `frm` 1 giờ: B3 `"v-out-18"` lúc `frm + 2h`
-    (mới hơn) → vẫn "v-in-18". Bỏ cận dưới hoặc cận trên của cửa sổ lá thì `ORDER BY … LIMIT 1` ra "v-out-18" (hoặc dòng của
-    test khác). Tên riêng ngày 18 — không trùng "v-in" của ngày 16."""
-    frm, to = win(18, 3)
-    t_frm, t_to, t_before, inside, _ = _leaf_times(frm, to)
-    async with rw.begin() as conn:
-        in_leaf, to_leaf, before_leaf = await done(conn, t_frm), await done(conn, t_to), await done(conn, t_before)
-        await audit(conn, in_leaf, "B3", "intent_classified", inside, layer="llm", model_version="v-in-18")
-        for leaf in (to_leaf, before_leaf):
-            await audit(conn, leaf, "B3", "intent_classified", inside + H, layer="llm", model_version="v-out-18")
-    assert await q(mon, ai.intent_model_version, 18, 3) == "v-in-18"
 
 
 @pytest.mark.asyncio

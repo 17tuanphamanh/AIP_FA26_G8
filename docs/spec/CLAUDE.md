@@ -22,7 +22,7 @@ Nhãn trong tài liệu: **[Chốt]** = không được đổi; **[Đề xuất]
 5. Lỗi hệ thống ≠ kết quả rỗng (E2 ≠ E3). Mọi exception chưa lường trước → E9.
 6. Ngưỡng và calibrator chỉ fit trên tập calibration (P8).
 7. Ticket con không tự nhắn người dùng; một lượt người dùng — một tin trả lời (D-31).
-8. B3 (intent) và B2 lớp L3 (injection) dùng model phân loại nhóm tự huấn luyện (P11) chạy trước; LLM chỉ là đường dự phòng cho vùng lưng chừng/câu nhiều ý/khi chưa có model (D-32). Không huấn luyện trên câu thuộc tập test M8.
+8. B3 (intent) và B2 lớp L3 (injection) dùng model phân loại nhóm tự huấn luyện (P11) chạy trước; LLM chỉ là đường dự phòng cho vùng lưng chừng/câu nhiều ý/khi chưa có model (D-32). Không huấn luyện trên câu thuộc tập test M8. B3 không còn dùng model intent, xem D-103.
 9. Không đổi tech stack đã chốt (Python 3.12, FastAPI, LangGraph + Postgres checkpoint, PostgreSQL 16, Qdrant + bge-m3 + bge-reranker-v2-m3, React + Vite + TS).
 
 ## 3. Làm theo phase — đọc gì, làm gì

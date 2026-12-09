@@ -8,8 +8,8 @@
   khi nhóm chưa có model).
 - Phase 5 (T23a, P4 — Q-5-9): `/classify` 422 `{"error": "too_many_windows"}` (văn bản > 48 cửa sổ, ml-service không chấm một
   phần) → trả ngay `error="too_many_windows"`, KHÔNG retry — lỗi lớp 3 như `model_missing`, B2 xuống L4 (không E9).
-- Phase 5 gói 1 (D-52, phase5 §6.5 #10, ĐT 4.6): 500 `{"error": "classify_failed"}` của `/classify`, `/classify_intent` (lỗi suy
-  luận đã bắt ở ml-service) → trả ngay `error="classify_failed"`, KHÔNG BAO GIỜ thử lại. `/classify` hết thời gian chờ → trả ngay
+- Phase 5 gói 1 (D-52, phase5 §6.5 #10, ĐT 4.6): 500 `{"error": "classify_failed"}` của `/classify` (lỗi suy luận đã bắt ở
+  ml-service) → trả ngay `error="classify_failed"`, KHÔNG BAO GIỜ thử lại. `/classify` hết thời gian chờ → trả ngay
   `error="timeout"`, KHÔNG thử lại (`to_thread` ở ml-service không huỷ được: mỗi lần thử lại chiếm hàng chờ thêm ~2 s và kéo
   ticket khác timeout theo); mất kết nối và 5xx khác vẫn thử lại như cũ.
 - 401/413/422 khác/404, response sai schema, một văn bản vượt giới hạn byte → raise `MlContractError`. Thông điệp
@@ -18,7 +18,7 @@
   ml-service): lô lỗi đầu tiên → dừng, trả lỗi; `attempts` cộng dồn qua các lô (Q-3a-12).
 - Span `ml:<endpoint>`: một dòng log (như `ToolRegistry._span`) — không ghi văn bản.
 - Hạn cho cả lượt (phase3 9.0): timeout mỗi lần thử = `cap_timeout(TIMEOUT_S[endpoint])`; hết → `TurnBudgetExceeded`
-  (KHÔNG thành `MlResult.error` — B2/B3 không được "rơi xuống LLM" khi chính lượt đã hết giờ).
+  (KHÔNG thành `MlResult.error` — B2 không được "rơi xuống LLM" khi chính lượt đã hết giờ).
 - D-101 (máy demo 17/11: 3 ticket đồng thời → cả 3 E2 `rag_system_error` sau 50 s, ~1 phút mới hồi): ml-service chạy rerank MỘT việc
   một lúc (5–15 s/lần trên CPU máy demo); timeout 18 s + thử lại 2 lần xếp thêm việc vào cuối hàng trong khi ml-service vẫn làm nốt
   việc đã bỏ → hàng chờ phình. Nay: (1) mỗi lời gọi gửi `X-Client-Timeout` (giây chờ của lần thử) — ml-service bỏ việc đã chờ quá số
@@ -38,7 +38,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.core.clock import Clock, SystemClock
 from app.core.turn_budget import cap_timeout
-from app.ml.models import ClassifyOut, CountOut, EmbedOut, IntentOut, RerankOut
+from app.ml.models import ClassifyOut, CountOut, EmbedOut, RerankOut
 from app.ml.ports import MlContractError, MlError, MlResult
 from app.tools.retry import call_with_retry
 
@@ -55,11 +55,10 @@ MAX_REQUEST_BYTES = 200 * 1024
 # trên CPU dev, lớn nhất đo được 12,4 s, vẫn dưới 18 s nên timeout trên máy chậm sẽ là E2 an toàn, không
 # phải false-negative). Xem PROGRESS S9 (Q-3a-16) và nợ kỹ thuật đo lại trên máy staging GPU (N2).
 # D-101: rerank 18 → 40 (một lần, không thử lại khi hết giờ — xem docstring).
-TIMEOUT_S = {"embed": 5.0, "rerank": 40.0, "count_tokens": 5.0, "classify": 2.0, "classify_intent": 2.0}
+TIMEOUT_S = {"embed": 5.0, "rerank": 40.0, "count_tokens": 5.0, "classify": 2.0}
 CONNECT_TIMEOUT_S = 5.0  # D-101: kết nối tới ml-service (mạng docker nội bộ) — không chờ cả 40 s của rerank chỉ để kết nối
 MODEL_VERSION_HEADER = "X-Model-Version"
 CLIENT_TIMEOUT_HEADER = "X-Client-Timeout"  # D-101: ml-service bỏ việc đã chờ quá số giây này
-CLASSIFY_ENDPOINTS = frozenset({"classify", "classify_intent"})  # gói 1: 500 `classify_failed` là lỗi lớp 3, không thử lại
 NO_TIMEOUT_RETRY = frozenset({"classify", "rerank"})  # gói 1 (ĐT 4.6): timeout không thử lại; D-101: thêm rerank
 NO_SLOW_RETRY = frozenset({"rerank"})  # D-101: 5xx cũng không thử lại (một lần chờ dài là đủ; chỉ mất kết nối mới thử lại)
 
@@ -108,12 +107,12 @@ class _TimeoutNoRetry(Exception):
 
 
 def _is_l3_error(endpoint: str, response: httpx.Response) -> bool:
-    """Lỗi trả như GIÁ TRỊ, không retry: 503 `model_missing` (mọi endpoint phân loại), 500 `classify_failed` (gói 1, hai endpoint
-    phân loại) và 422 `too_many_windows` CHỈ của `/classify` (T23a P4) — 422 khác vẫn là lỗi hợp đồng, 500 khác vẫn thử lại."""
+    """Lỗi trả như GIÁ TRỊ, không retry: 503 `model_missing` (mọi endpoint), 500 `classify_failed` (gói 1) và 422 `too_many_windows`
+    CHỈ của `/classify` (T23a P4) — 422 khác vẫn là lỗi hợp đồng, 500 khác vẫn thử lại."""
     if response.status_code == 503:
         return _error_code(response) == "model_missing"
     if response.status_code == 500:
-        return endpoint in CLASSIFY_ENDPOINTS and _error_code(response) == "classify_failed"
+        return endpoint == "classify" and _error_code(response) == "classify_failed"
     return endpoint == "classify" and response.status_code == 422 and _error_code(response) == "too_many_windows"
 
 
@@ -168,10 +167,6 @@ class MlClient:
     async def classify(self, text: str) -> MlResult[ClassifyOut]:
         batches([text], 1, MAX_REQUEST_BYTES)  # một văn bản quá lớn → MlContractError
         return await self._collect("classify", [{"text": text}], ClassifyOut, lambda p: p[0], 1)
-
-    async def classify_intent(self, text: str) -> MlResult[IntentOut]:
-        batches([text], 1, MAX_REQUEST_BYTES)
-        return await self._collect("classify_intent", [{"text": text}], IntentOut, lambda p: p[0], 1)
 
     async def _collect[M: BaseModel](
         self, endpoint: str, bodies: list[dict[str, Any]], model: type[M],

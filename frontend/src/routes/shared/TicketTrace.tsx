@@ -10,7 +10,6 @@ import { TRACE_TICKET_ID, traceQuery, tracePath, type TicketTrace as Trace, type
 import {
   closeNoteLine,
   formatAt,
-  formatProb,
   policyProbs,
   rollbackText,
   screenLayer,
@@ -163,19 +162,6 @@ function StepCard({ step: s }: { step: TraceStep }) {
         </Line>
       ) : null}
       {layer ? <Line>{layer}</Line> : null}
-      {s.classify?.model_version ? (
-        <Line>
-          Phiên bản model <span className="font-mono">{s.classify.model_version}</span>
-        </Line>
-      ) : null}
-      {s.classify?.model_probs && Object.keys(s.classify.model_probs).length > 0 ? (
-        <Line testId="trace-model-probs">
-          Model:{" "}
-          {Object.entries(s.classify.model_probs)
-            .map(([label, p]) => `${label} ${formatProb(p)}`)
-            .join(" · ")}
-        </Line>
-      ) : null}
       {s.diagnose && s.diagnose.fact_keys.length > 0 ? (
         <Line testId="trace-facts">
           Dữ kiện: <span className="font-mono">{s.diagnose.fact_keys.join(", ")}</span>

@@ -40,7 +40,7 @@
         <mxCell id="mock" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E6E6E6;strokeColor=#333333;fontSize=12;" value="&lt;b&gt;mock&lt;/b&gt; (hệ thống giả lập)&lt;br&gt;ad · vpn · software · fileserver · notify (SMS, email)" vertex="1">
           <mxGeometry height="80" width="190" x="40" y="760" as="geometry" />
         </mxCell>
-        <mxCell id="ml" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#333333;fontSize=12;" value="&lt;b&gt;ml-service&lt;/b&gt;&lt;br&gt;embed · rerank · classify (injection) · classify_intent&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;&lt;i&gt;B3 chỉ ghi điểm, LLM quyết (D-53)&lt;/i&gt;&lt;/font&gt;" vertex="1">
+        <mxCell id="ml" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#333333;fontSize=12;" value="&lt;b&gt;ml-service&lt;/b&gt;&lt;br&gt;embed · rerank · classify (injection)" vertex="1">
           <mxGeometry height="80" width="220" x="250" y="760" as="geometry" />
         </mxCell>
         <mxCell id="qd" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#FFFFFF;strokeColor=#333333;fontSize=12;" value="&lt;b&gt;qdrant&lt;/b&gt;&lt;br&gt;kho vector KB" vertex="1">
@@ -145,7 +145,7 @@
           <mxGeometry x="370" y="100" width="340" height="80" as="geometry" />
         </mxCell>
         <!-- 4. ML-SERVICE -->
-        <mxCell id="g_ml" value="&lt;b&gt;ml-service&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:12px&quot;&gt;embed · rerank · phân loại injection · phân loại intent&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#333333;fontSize=16;" vertex="1" parent="1">
+        <mxCell id="g_ml" value="&lt;b&gt;ml-service&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:12px&quot;&gt;embed · rerank · phân loại injection&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#333333;fontSize=16;" vertex="1" parent="1">
           <mxGeometry x="840" y="265" width="330" height="80" as="geometry" />
         </mxCell>
         <!-- 5. RAG / DB -->

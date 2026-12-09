@@ -882,8 +882,8 @@ const BUSINESS_KEYS = [
 ];
 const AI_KEYS = [
   "tokens_per_ticket", "cost_per_day", "latency_p95_by_step", "cache_hit_rate", "json_invalid_first_try_rate", "fallback_rate",
-  "e2_llm_count", "e9_count", "b2_llm_rate", "intent_filter_fallback_rate", "b3_llm_rate", "intent_model_version",
-  "multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn",
+  "e2_llm_count", "e9_count", "b2_llm_rate", "intent_filter_fallback_rate", "b3_llm_rate",
+  "multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn",  // D-103: bỏ intent_model_version
 ];
 const KPI_KEYS = ["automation_rate", "escalation_rate_weighted", "deflection_rate", "approval_expired_count"];
 const MULTI_INTENT_KEYS = ["multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn"];
@@ -1230,15 +1230,15 @@ await mgrStep("F5-2 dev KHÔNG mock Tổng quan (số thật): from/to +07:00 ·
   };
   check(JSON.stringify(got) === JSON.stringify(want), `số dòng trên màn ${JSON.stringify(got)} ≠ theo thân ${JSON.stringify(want)}`);
   await shoot(page, "mgr-dashboard.png");
-  // (5) tab AI: đúng 14 khoá theo thứ tự, data-state theo thân; multi_intent vẫn chưa có nguồn (Phase 5).
+  // (5) tab AI: đúng 13 khoá theo thứ tự (D-103), data-state theo thân; multi_intent vẫn chưa có nguồn (Phase 5).
   const isAi = (r) => r.request().method() === "GET" && pathOf(r) === "/api/dashboard/ai";
   const types = page.getByRole("tablist", { name: "Loại số liệu" });
   const ai = await m9Body(await clickFor(page, isAi, () => types.getByRole("tab", { name: "AI", exact: true }).click()), "GET /api/dashboard/ai");
   await dashboardIdle(page);
   await page.getByTestId("ai-metric").first().waitFor({ timeout: 10_000 });
-  check(Array.isArray(ai.unavailable) && ai.metrics && sameKeys(Object.keys(ai.metrics), AI_KEYS), `metrics AI có khoá [${Object.keys(ai.metrics ?? {}).join(", ")}] — khác 14 khoá của A3`);
+  check(Array.isArray(ai.unavailable) && ai.metrics && sameKeys(Object.keys(ai.metrics), AI_KEYS), `metrics AI có khoá [${Object.keys(ai.metrics ?? {}).join(", ")}] — khác 13 khoá của A3`);
   const rows = await page.getByTestId("ai-metric").evaluateAll((els) => els.map((el) => [el.dataset.metric, el.dataset.state]));
-  check(rows.map(([name]) => name).join(",") === AI_KEYS.join(","), `tab AI: ${rows.length} dòng [${rows.map(([name]) => name).join(", ")}], cần đúng 14 khoá A3 theo thứ tự`);
+  check(rows.map(([name]) => name).join(",") === AI_KEYS.join(","), `tab AI: ${rows.length} dòng [${rows.map(([name]) => name).join(", ")}], cần đúng 13 khoá A3 theo thứ tự`);
   for (const [name, state] of rows) {
     const wantState = stateFor(ai.unavailable, name, ai.metrics[name]);
     check(state === wantState, `tab AI ${name}: data-state "${state}", thân cần "${wantState}"`);

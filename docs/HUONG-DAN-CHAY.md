@@ -44,13 +44,13 @@
 | `uv` | **Cài trên máy**, không chỉ trong container: `make up` chạy `uv run` để kiểm model trước khi build. Kiểm: `uv --version` |
 | Node.js + npm | Cho giao diện web. Node phải là **22.22 trở lên trong dòng 22, hoặc 24.x, hoặc ≥ 26** (theo `engines` trong `frontend/package.json`). Kiểm: `node --version`, `npm --version` |
 | Mạng tới `huggingface.co` | Chỉ lần đầu, để `make models` tải model (~4–5 GB). |
-| Ổ đĩa trống ≥ ~10 GB | Model ~4–5 GB + image Docker (+ 2 model của nhóm nếu dùng). |
+| Ổ đĩa trống ≥ ~10 GB | Model ~4–5 GB + image Docker (+ model của nhóm nếu dùng). |
 
 **RAM:**
 
-- **Không nạp 2 model của nhóm** (lựa chọn A, mục 4.2): đo trên máy nhóm (WSL2 được cấp 7,6 GiB), stack đã dựng xong, để yên với LLM giả — tổng các container ~**1,8 GiB**: `ml-service` ~1,06 GiB, `backend` ~280 MiB, `worker` ~260 MiB, `qdrant` ~115 MiB, `postgres` ~65 MiB, `mock` ~50 MiB (chưa tính giao diện web và trình duyệt).
-- **Nạp model intent của nhóm** (lựa chọn B): `ml-service` dùng thêm **~1,2 GB RAM**. Tổng các container phải ≤ 7 GB và không bị hệ thống "giết" vì thiếu RAM (OOMKilled). **Máy 8 GB thì không nạp model intent** (để trống các biến `INTENT_*`).
-- Khuyến nghị: máy **8 GB RAM** cho lựa chọn A, cấp cho Docker/WSL **ít nhất 4 GB**; máy **16 GB** nếu nạp đủ 2 model. Thiếu RAM: xem mục 12.
+- **Không nạp model của nhóm** (lựa chọn A, mục 4.2): đo trên máy nhóm (WSL2 được cấp 7,6 GiB), stack đã dựng xong, để yên với LLM giả — tổng các container ~**1,8 GiB**: `ml-service` ~1,06 GiB, `backend` ~280 MiB, `worker` ~260 MiB, `qdrant` ~115 MiB, `postgres` ~65 MiB, `mock` ~50 MiB (chưa tính giao diện web và trình duyệt).
+- Model intent của B3 (trước đây thêm ~1,2 GB RAM cho `ml-service`) **đã gỡ khỏi hệ thống** (D-103, 07/12) — B3 do LLM phân loại; không còn biến `INTENT_*`.
+- Khuyến nghị: máy **8 GB RAM** cho lựa chọn A, cấp cho Docker/WSL **ít nhất 4 GB**; máy **16 GB** nếu nạp model của nhóm. Thiếu RAM: xem mục 12.
 
 ### 1.1. Chuẩn bị trên Windows (WSL2)
 
@@ -86,7 +86,7 @@ Trên Windows, mọi lệnh `make`, `docker compose`, `npm` trong file này ch�
 
 7. Clone repo **bên trong Ubuntu**, ở thư mục nhà (`cd ~`), theo mục 2.2.
    - **Không** dùng bản repo đã clone bằng Git for Windows / Git Bash, và **không** đặt repo trong `/mnt/c/...`: Git for Windows có thể đổi ký tự xuống dòng (CRLF) làm hỏng script, còn thư mục `/mnt/c` chạy chậm hơn nhiều trong WSL.
-   - File cần chép từ Windows (ví dụ 2 model nhóm) thì chép từ `/mnt/c/...` hoặc `/mnt/<ổ>/...` vào repo trong Ubuntu.
+   - File cần chép từ Windows (ví dụ thư mục model của nhóm) thì chép từ `/mnt/c/...` hoặc `/mnt/<ổ>/...` vào repo trong Ubuntu.
 
 ---
 
@@ -212,7 +212,7 @@ Giải thích các biến quan trọng (sửa tay bằng `nano .env` nếu cần
 - `FAKE_APPROVER_ID` — giữ nguyên như `.env.example`.
 - `PG_*` (mật khẩu Postgres) — `.env.example` có sẵn giá trị mẫu, giữ nguyên là chạy được trên máy dev.
 - `TICKET_RATE_10MIN`, `TICKET_RATE_HOUR`, `MESSAGE_RATE_10MIN` (giới hạn chống spam) — **để trống** = dùng mặc định. Khi cần nới (chạy đánh giá), dùng `make up RATE=loose` (mục 11.2), không sửa ở đây.
-- Các dòng model của nhóm (`GUARD_*`, `INTENT_*`) và `B2_CLASSIFIER_MODE`, `B2_TAU_REVIEW` — **giữ nguyên như `.env.example`** (đang là dòng chú thích `#`), trừ khi làm theo lựa chọn B ở mục 4.2.
+- Các dòng model của nhóm (`GUARD_*`) và `B2_CLASSIFIER_MODE`, `B2_TAU_REVIEW` — **giữ nguyên như `.env.example`** (đang là dòng chú thích `#`), trừ khi làm theo lựa chọn B ở mục 4.2.
 
 > ❗ **Không commit `.env`**, không đưa khoá thật vào repo, PR hay tin nhắn.
 > Không có `.env` thì Makefile dùng tạm `.env.example` và in cảnh báo — không nên chạy như vậy.
@@ -226,7 +226,7 @@ Hệ thống dùng **hai loại model**, nằm ở **hai thư mục khác nhau**
 | Thư mục | Chứa gì | Lấy bằng cách nào | Bắt buộc? |
 |---|---|---|---|
 | `models/` | Model chung của ml-service (embed, rerank) | `make models` (tự tải từ huggingface.co) | **Có** — thiếu thì `make up` dừng |
-| `ml_models/` | **2 model của nhóm**: phân loại injection (`injection-clf`) và phân loại intent (`intent-clf`) | Tải riêng (mục 4.2) — **không có trong repo** (nằm trong `.gitignore`) | Không — chạy được khi chưa có (lựa chọn A) |
+| `ml_models/` | **Model của nhóm**: phân loại injection (`injection-clf`, B2). Model intent của B3 đã gỡ (D-103) | Tải riêng (mục 4.2) — **không có trong repo** (nằm trong `.gitignore`) | Không — chạy được khi chưa có (lựa chọn A) |
 
 ### 4.1. Model chung — `make models` (chỉ lần đầu)
 
@@ -238,21 +238,21 @@ make models
 - Đổi thư mục: `make models up MODELS_DIR=/duong/dan` (đây là **biến của make**, không đặt trong `.env`).
 - Thiếu model thì `make up` dừng với thông báo `Thiếu model cho ml-service — chạy: make models`.
 
-### 4.2. 2 model của nhóm — chọn A hoặc B
+### 4.2. Model của nhóm — chọn A hoặc B
 
-#### Lựa chọn A — chạy khi chưa có 2 model của nhóm (mặc định)
+#### Lựa chọn A — chạy khi chưa có model của nhóm (mặc định)
 
-- Không làm gì thêm: để thư mục `ml_models/` trống, các dòng `GUARD_*`, `INTENT_*` trong `.env` giữ nguyên như `.env.example`.
-- Hệ thống vẫn dựng và chạy bình thường. Các lời gọi chấm điểm của model nhóm trả **503** (chưa nạp model); bước sàng lọc injection (B2) và phân loại intent (B3) dùng **LLM**.
+- Không làm gì thêm: để thư mục `ml_models/` trống, các dòng `GUARD_*` trong `.env` giữ nguyên như `.env.example`.
+- Hệ thống vẫn dựng và chạy bình thường. Lời gọi chấm điểm của model nhóm trả **503** (chưa nạp model); bước sàng lọc injection (B2) dùng **LLM**. Phân loại intent (B3) luôn do **LLM** làm (D-103).
 - Đây là cấu hình nhóm đã chạy thử thật (dựng, đăng nhập đủ các vai, đặt OTP).
 
-#### Lựa chọn B — nạp 2 model của nhóm
+#### Lựa chọn B — nạp model của nhóm
 
-1. Tải 2 thư mục model:
+1. Tải thư mục model:
 
-   Link Drive 2 model của nhóm: nhóm gửi kèm cùng file `.env`. Giải nén vào thư mục gốc repo sao cho có `ml_models/injection-clf/v3-seed123/` và `ml_models/intent-clf/v3.1-seed42-st/`.
+   Link Drive model của nhóm: nhóm gửi kèm cùng file `.env`. Giải nén vào thư mục gốc repo sao cho có `ml_models/injection-clf/v3-seed123/`. (Gói Drive cũ có thêm thư mục model intent — hệ thống không còn nạp, để đó hay xoá đều được.)
 
-2. Đặt vào thư mục `ml_models/` ở gốc repo, giữ nguyên cấu trúc. Theo cấu hình mẫu, model intent dùng bản safetensors `ml_models/intent-clf/v3.1-seed42-st` (thư mục gốc có `seed_42.pt` **không** nạp được — ml-service từ chối khởi động).
+2. Đặt vào thư mục `ml_models/` ở gốc repo, giữ nguyên cấu trúc.
 
 3. Kiểm mỗi thư mục model **đủ và đúng từng file** bằng file `MANIFEST.sha256` có sẵn trong thư mục:
 
@@ -263,32 +263,25 @@ make models
    - Mỗi thư mục phải in `tat ca file OK, khong thua khong thieu`. File sai/thiếu sẽ in `FAILED`; có file **thừa** (không nằm trong manifest) hoặc thiếu sẽ in `LOI: …` — **tải lại / xoá file thừa**, vì sai, thiếu hay thừa file đều làm ml-service từ chối khởi động.
    - Hai dòng SHA in ra cuối mỗi thư mục (của `MANIFEST.sha256` và `model.safetensors`) phải **trùng** với giá trị đặt trong `.env` ở bước 4.
 
-4. Đặt 6 dòng sau vào `.env` (đường dẫn là đường dẫn **trong container**: `/ml_models/...` ứng với `./ml_models/...` trên máy). Các mã SHA-256 **không phải bí mật**:
+4. Đặt 3 dòng sau vào `.env` (đường dẫn là đường dẫn **trong container**: `/ml_models/...` ứng với `./ml_models/...` trên máy). Các mã SHA-256 **không phải bí mật**:
 
    ```dotenv
    GUARD_MODEL_DIR=/ml_models/injection-clf/<phiên bản>
    GUARD_MODEL_SHA256=<sha256 của model.safetensors>
    GUARD_MANIFEST_SHA256=<sha256 của MANIFEST.sha256>
-   INTENT_MODEL_DIR=/ml_models/intent-clf/v3.1-seed42-st
-   INTENT_MODEL_SHA256=<sha256 của model.safetensors>
-   INTENT_MANIFEST_SHA256=<sha256 của MANIFEST.sha256>
    ```
 
-   Giá trị đúng của bản nộp (file `.env` nhóm gửi đã có sẵn 6 dòng này):
+   Giá trị đúng của bản nộp (file `.env` nhóm gửi đã có sẵn 3 dòng này; file `.env` cũ còn 3 dòng `INTENT_*` thì comment lại — ml-service bỏ qua chúng, D-103):
 
    ```dotenv
    GUARD_MODEL_DIR=/ml_models/injection-clf/v3-seed123
    GUARD_MODEL_SHA256=2d926f83df29cbdbc3637e22ecab893a1e6a0c2dc0f912315b3686a747108a02
    GUARD_MANIFEST_SHA256=83784ea244c9bd4708ea1151fc3be9a2aa668b5e4602e1b38bf6aa4a7cf0b7ba
-   INTENT_MODEL_DIR=/ml_models/intent-clf/v3.1-seed42-st
-   INTENT_MODEL_SHA256=51f5d267bedabe0bcbb0cbe5faf8901deb792f3137b9697bbf2f7c4c96b120fc
-   INTENT_MANIFEST_SHA256=07e85489b61dbc6b9b4a726b5d7df86eeb3ef31f170ac7deac7bb63958186dc9
    ```
 
-   - Đặt `GUARD_MODEL_DIR` thì **bắt buộc** đủ `GUARD_MODEL_SHA256` và `GUARD_MANIFEST_SHA256`; tương tự với `INTENT_*`. Thiếu hoặc lệch → **ml-service từ chối khởi động và cả stack đứng** (backend chờ ml-service).
-   - Máy 8 GB: chỉ đặt 3 dòng `GUARD_*`, để trống 3 dòng `INTENT_*` (mục 1, RAM).
+   - Đặt `GUARD_MODEL_DIR` thì **bắt buộc** đủ `GUARD_MODEL_SHA256` và `GUARD_MANIFEST_SHA256`. Thiếu hoặc lệch → **ml-service từ chối khởi động và cả stack đứng** (backend chờ ml-service).
 
-5. Dựng lại: `make up` (mục 5.1). Lần đầu nạp model nhóm, ml-service khởi động lâu hơn (kiểm SHA-256 + nạp, thêm ~10–25 s cho model intent).
+5. Dựng lại: `make up` (mục 5.1). Lần đầu nạp model nhóm, ml-service khởi động lâu hơn (kiểm SHA-256 + nạp).
 
 ---
 
@@ -403,7 +396,7 @@ Phải in ra `up`.
 
 - **Làm nóng chạy tự động bên trong container `ml-service`** mỗi khi container khởi động: nạp model chung, kiểm SHA-256 và nạp model của nhóm (nếu có). Không cần lệnh riêng.
 - Healthcheck ml-service chỉ báo `healthy` khi đã nạp + làm nóng xong (kiểm mỗi 10 s, cho phép khởi động tới **240 s**). Backend và worker chờ ml-service healthy rồi mới lên.
-- **Đổi cấu hình ml-service** (thư mục model, `ML_THREADS`, `GUARD_*`, `INTENT_*`, …) → chạy lại `make up` để build lại và làm nóng với cấu hình mới.
+- **Đổi cấu hình ml-service** (thư mục model, `ML_THREADS`, `GUARD_*`, …) → chạy lại `make up` để build lại và làm nóng với cấu hình mới.
 
 **Trước buổi demo**, chạy sớm (ít nhất ~5 phút trước):
 
@@ -738,7 +731,7 @@ Cách tăng RAM cho Docker:
 
   rồi mở **PowerShell** chạy `wsl --shutdown`, mở lại Docker Desktop và terminal WSL.
 - **macOS / Docker Desktop:** Settings → Resources → Memory.
-- Không tăng được: bỏ model intent của nhóm (để trống 3 dòng `INTENT_*` trong `.env`, bớt ~1,2 GB), hoặc dùng lựa chọn A (mục 4.2), rồi `make up`.
+- Không tăng được: dùng lựa chọn A (mục 4.2 — không nạp model của nhóm), rồi `make up`.
 
 ### 12.2. ml-service chưa nạp model / không lên
 
@@ -746,7 +739,7 @@ Cách tăng RAM cho Docker:
 |---|---|---|
 | `Thiếu model cho ml-service — chạy: make models` | Chưa tải model chung / sai `MODELS_DIR` | `make models` (cùng `MODELS_DIR` với lúc `make up`) — mục 4.1 |
 | Đứng lâu ở bước ml-service (tới ~4 phút) | Đang nạp + làm nóng — **bình thường** | Chờ; quá 240 s mới là lỗi |
-| `ml-service/backend/worker không lên` kèm 50 dòng log ml-service | Model của nhóm đặt sai: thiếu biến SHA, SHA/manifest lệch, thư mục không nằm dưới `/ml_models`, trỏ nhầm thư mục `.pt` thay vì safetensors | Đọc log: `docker compose logs --tail 50 ml-service`. Kiểm lại theo mục 4.2 (bước 3–4). Cần chạy ngay thì quay về lựa chọn A (để các dòng `GUARD_*`, `INTENT_*` như `.env.example`) rồi `make up` |
+| `ml-service/backend/worker không lên` kèm 50 dòng log ml-service | Model của nhóm đặt sai: thiếu biến SHA, SHA/manifest lệch, thư mục không nằm dưới `/ml_models`, trỏ nhầm thư mục `.pt` thay vì safetensors | Đọc log: `docker compose logs --tail 50 ml-service`. Kiểm lại theo mục 4.2 (bước 3–4). Cần chạy ngay thì quay về lựa chọn A (để các dòng `GUARD_*` như `.env.example`) rồi `make up` |
 | `/api/health` trả 200 nhưng `runtime` khác `up`, `checks.ml` khác `ok` | ml-service chưa sẵn sàng | `docker compose ps`, xem log như trên |
 
 ### 12.3. Cổng bị chiếm

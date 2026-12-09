@@ -238,7 +238,7 @@ SELECT ticket_id, created_at + make_interval(secs => 2), 'perf-turn-' || lpad(i:
 FROM leaf
 """
 
-# B3/B4 (điểm log 1): `layer` llm/model; `model_version` chỉ có ở dòng layer='model' (intent_model_version).
+# B3/B4 (điểm log 1): `layer` llm/model (D-103: không còn khoá `model_version` của model intent).
 _AUDIT_B3 = f"""
 WITH {_LEAF_CTE}
 INSERT INTO audit_logs (ticket_id, created_at, turn_id, loop_seq, step, event, intent, confidence, detail)
@@ -248,7 +248,7 @@ SELECT ticket_id, created_at + make_interval(secs => 3), 'perf-turn-' || lpad(i:
        (ARRAY['account','vpn','software','access'])[1 + i % 4],
        0.5 + 0.004 * (i % 100),
        CASE WHEN i % 3 = 0
-            THEN jsonb_build_object('layer', 'model', 'model_version', 'intent-clf-1.0.' || (i % 3)::text)
+            THEN jsonb_build_object('layer', 'model')
             ELSE jsonb_build_object('layer', 'llm') END
 FROM leaf
 """

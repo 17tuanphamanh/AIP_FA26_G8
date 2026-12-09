@@ -48,7 +48,6 @@ const AI: AiDashboard = {
     b2_llm_rate: null,
     intent_filter_fallback_rate: null,
     b3_llm_rate: null,
-    intent_model_version: null,
     multi_intent_first_stop_to_reply_s: null,
     multi_intent_messages_per_turn: null,
   },

@@ -145,7 +145,7 @@ describe("t172: nhật ký quyết định — bảng chỉ ở bước có kh�
       parent_ticket_id: null,
       children: [],
       steps: [
-        { ...EMPTY, step: "B3", event: "classified", at: "2099-09-26T01:00:00Z", classify: { intent: "vpn", confidence: 0.9, model_probs: null, model_version: null, is_multi: false } },
+        { ...EMPTY, step: "B3", event: "classified", at: "2099-09-26T01:00:00Z", classify: { intent: "vpn", confidence: 0.9, is_multi: false } },
         { ...EMPTY, step: "B13/B14", event: "risk_decided", at: "2099-09-26T01:01:00Z", policy: matched === undefined ? policy : { ...policy, matched_rules: matched } },
       ],
     };

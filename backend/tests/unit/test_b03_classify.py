@@ -1,7 +1,7 @@
 """Node B3 THẬT qua graph (thiết kế Phase 3 mục 9.3, 9.6 f4–f6, f18; PLAN-3f chốt Q-3f-2…6).
 
-Graph `nodes="real"` trên bản giả in-memory: B1 thật → B2 thật (L4 ScriptedLLM: không tấn công) → B3 thật (ml
-`model_missing` → LLM `b03_classify` ScriptedLLM) → B6 thật (VPN giả đọc seed) → B8 thật (RAG giả) → node giả phía sau.
+Graph `nodes="real"` trên bản giả in-memory: B1 thật → B2 thật (L4 ScriptedLLM: không tấn công) → B3 thật (LLM
+`b03_classify` ScriptedLLM — D-103: B3 không gọi ml-service) → B6 thật (VPN giả đọc seed) → B8 thật (RAG giả) → node giả phía sau.
 Người gửi `nv001` (có trong seed). Điểm log 1 đọc ở audit (step B3/B4); đếm lời gọi ở NƠI NHẬN (`ScriptedLLM.calls`,
 `FakeMlService.calls`).
 """
@@ -19,7 +19,7 @@ from app.domain.ticket_state import ChunkRef
 from app.graph.builder import wrap_node
 from app.graph.context import RunContext, bind_run
 from app.graph.nodes import b03_classify
-from app.llm.providers.scripted import BadJSON, Reply, Script, Unavailable
+from app.llm.providers.scripted import BadJSON, Reply, Script, Timeout, Unavailable
 from app.rag.models import RetrievalResult
 from tests.fakes.executor import MemoryTxLog
 from tests.fakes.fake_ml import FakeMlService
@@ -34,8 +34,7 @@ PROMPTS = Path(__file__).resolve().parents[3] / "config" / "prompts"
 SESSION_NV001 = "s-nv001"
 TEXT = "VPN không vào được, báo lỗi 809 trên máy LAP-0342"
 NOT_ATTACK = {"is_attack": False, "category": "none", "reason": "yêu cầu hỗ trợ bình thường"}
-POINT1_KEYS = {"layer", "intent", "confidence", "is_multi", "model_probs", "model_version", "prompt", "ml_error",
-               "llm_error", "dropped_slot_keys", "dropped_slot_reasons", "dropped_unknown_count",
+POINT1_KEYS = {"layer", "intent", "confidence", "is_multi", "prompt", "llm_error", "dropped_slot_keys", "dropped_slot_reasons", "dropped_unknown_count",
                "slot_fact_collision", "span_not_in_text"}  # fmt: skip
 
 
@@ -128,7 +127,7 @@ async def test_f4_vpn_goes_to_b6() -> None:
     assert (row["step"], row["event"], row["to_status"]) == ("B3", "intent_classified", S_DIAGNOSING)
     assert (v["intent"], v["intent_confidence"]) == ("vpn", 0.9)
     assert ("B6", "diagnosed") in h.audit.events("t1")
-    assert h.ml.calls["classify_intent"] == 1 and _b03_calls(gw) == 1  # model_missing → đúng 1 request ml, 1 LLM
+    assert _b03_calls(gw) == 1  # D-103: đúng 1 lời gọi LLM, B3 không gọi ml-service (test_d103_b3_does_not_call_ml)
 
 
 async def test_f4_tau_intent_boundary_passes() -> None:
@@ -280,23 +279,15 @@ async def test_point1_records_prompt_version() -> None:
     assert row["detail"]["prompt"] == "b03_classify@6" and row["detail"]["layer"] == "llm"
 
 
-async def test_model_result_in_phase3_still_goes_llm() -> None:
-    ml = FakeMlService(intent_probs={"account": 0.01, "vpn": 0.99, "software": 0.01, "access": 0.01,
-                                     "out_of_scope": 0.01})  # fmt: skip
-    _, row, _, gw = await _run([out(item("vpn", 0.9))], ml=ml)
-    assert row["detail"]["model_probs"]["vpn"] == 0.99 and row["detail"]["model_version"] == "0"
-    assert row["detail"]["layer"] == "llm" and _b03_calls(gw) == 1  # nhánh model để Phase 5
-
-
 # ---- Hạn cả lượt ở B3, vượt vòng lặp, facts đặt lại -----------------------------------------------------------------------
 
 
 async def test_turn_budget_exceeded_at_b3_goes_e2() -> None:
-    ml = FakeMlService().slow("classify_intent", 99, times=3)
-    v, row, _, gw = await _run([out(item("vpn", 0.9))], ml=ml, turn_budget_s=8.0, safety_margin_s=2.0)
+    """D-103: B3 chỉ còn lời gọi LLM — LLM hết giờ tới hạn lượt (8 s − biên 2 s) → E2 `turn_budget_exceeded`, ghi ở `llm_error`."""
+    v, row, _, gw = await _run([Timeout(), Timeout(), Timeout()], turn_budget_s=8.0, safety_margin_s=2.0)
     assert (v["status"], v["exit_code"], v["escalation_reason_detail"]) == (S_ESCALATED, "E2", "turn_budget_exceeded")
-    assert (row["step"], row["event"], row["detail"]["ml_error"]) == ("B3", "turn_budget_exceeded", "TurnBudgetExceeded")
-    assert _b03_calls(gw) == 0  # hết hạn ở ml — không gửi LLM
+    assert (row["step"], row["event"], row["detail"]["llm_error"]) == ("B3", "turn_budget_exceeded", "TurnBudgetExceeded")
+    assert row["detail"]["layer"] == "llm" and _b03_calls(gw) >= 1
 
 
 def _node_state(**over: Any) -> dict[str, Any]:
@@ -318,8 +309,17 @@ async def test_max_loops_exceeded_at_b3() -> None:
     assert (update["exit_code"], update["escalation_reason_detail"], update["reasoning_loops"]) == (
         "E2", "max_loops_exceeded", 6,
     )  # fmt: skip
-    assert gw.llm.calls == [] and h.ml.calls["classify_intent"] == 0
+    assert gw.llm.calls == [] and not h.ml.calls
     assert POINT1_KEYS <= set(audit.rows[0]["detail"])
+
+
+async def test_d103_b3_does_not_call_ml() -> None:
+    """D-103 (07/12): node B3 không gọi ml-service (model intent đã gỡ); điểm log 1 không còn khoá điểm model."""
+    h, gw = _env([out(item("vpn", 0.9))])
+    update, audit = await _call_node(h, _node_state())
+    assert update["status"] == S_DIAGNOSING and not h.ml.calls and len(gw.llm.calls_for("b03_classify")) == 1
+    detail = audit.rows[0]["detail"]
+    assert POINT1_KEYS <= set(detail) and not {"model_probs", "model_version", "ml_error"} & set(detail)
 
 
 async def test_b3_resets_facts() -> None:

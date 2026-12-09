@@ -139,5 +139,5 @@ def test_ai_functions_read_v_leaf() -> None:
     while grown := {name for name in funcs if name not in reads and calls[name] & reads}:
         reads |= grown
     queries = {q.__name__ for q in ai.QUERIES.values() if q is not None}
-    assert len(queries) == 13  # F12: + multi_intent_first_stop_to_reply_s
+    assert len(queries) == 12  # F12: + multi_intent_first_stop_to_reply_s; D-103: − intent_model_version
     assert queries <= reads, sorted(queries - reads)

@@ -47,7 +47,7 @@ def vpn_audit() -> list[dict[str, Any]]:
         }}),
         _row(3, "B3", "intent_classified", intent="vpn", confidence=0.95, detail={
             "layer": "llm", "intent": "vpn", "confidence": 0.951, "is_multi": False,
-            "model_probs": {"vpn": 0.9712, "account": 0.0213, USER_TEXT: 0.5}, "model_version": "intent-clf@1",
+            "model_probs": {"vpn": 0.9712, "account": 0.0213, USER_TEXT: 0.5}, "model_version": "intent-model@1",  # dòng cũ trước D-103
             "prompt": f"b03_classify@v2 {CANARY}", "span": USER_TEXT, "llm_error": None,
         }),
         _row(4, "B6", "diagnosed", detail={
@@ -213,10 +213,8 @@ def test_whitelisted_fields_per_step(env: AuthEnv) -> None:
     assert steps["B1"] | {"at": None} == {"step": "B1", "event": "identity_established", "at": None, **dict.fromkeys(
         ("screen", "classify", "diagnose", "sources", "policy", "approval", "execution", "outcome"))}
     assert steps["B2"]["screen"] == {"layer": "llm", "p_injection": 0.03, "decision": "safe"}
-    assert steps["B3"]["classify"] == {
-        "intent": "vpn", "confidence": 0.95, "model_probs": {"vpn": 0.97, "account": 0.02},
-        "model_version": "intent-clf@1", "is_multi": False,
-    }  # fmt: skip
+    # D-103: dòng audit cũ có `model_probs`/`model_version` — trace KHÔNG trả hai khoá đó nữa
+    assert steps["B3"]["classify"] == {"intent": "vpn", "confidence": 0.95, "is_multi": False}
     assert steps["B6"]["diagnose"] == {"fact_keys": ["cert_expired", "device_registered"]}
     assert steps["B10"]["sources"] == []
     assert steps["B13/B14"]["policy"] == {
@@ -253,7 +251,7 @@ def test_probabilities_rounded_to_two_digits() -> None:
     out = build_trace(TraceData(TicketHead("T", "u", None, False), rows), RULES)
     screen, classify, policy = out.steps[0].screen, out.steps[1].classify, out.steps[2].policy
     assert screen is not None and (screen.layer, screen.p_injection, screen.decision) == ("model", 0.99, "attack")
-    assert classify is not None and (classify.confidence, classify.model_probs) == (0.94, {"vpn": 0.97})
+    assert classify is not None and classify.confidence == 0.94
     assert policy is not None and (policy.raw_prob, policy.calibrated_prob) == (0.12, 0.09)
     assert policy.decided_by == "llm" and policy.rule_id is None and policy.rule_description is None
 
@@ -274,7 +272,7 @@ def test_missing_fields_do_not_fail() -> None:
     out = build_trace(TraceData(TicketHead("T", "u", None, False), rows), {})
     assert len(out.steps) == 9
     assert out.steps[0].screen is not None and out.steps[0].screen.decision is None
-    assert out.steps[1].classify is not None and out.steps[1].classify.model_probs is None
+    assert out.steps[1].classify is not None and out.steps[1].classify.intent is None
     assert out.steps[2].diagnose is not None and out.steps[2].diagnose.fact_keys == []
     assert out.steps[3].sources == []
     assert out.steps[5].approval is not None and out.steps[5].approval.approver_id is None

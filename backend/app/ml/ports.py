@@ -1,14 +1,14 @@
 """Port ml-service (3-Q7: ml-service KHÔNG phải tool — gọi qua `MlClient`, không qua ToolRegistry).
 
 `MlResult` trả lỗi hạ tầng như GIÁ TRỊ, không raise (E2 ≠ E9): node/rag đọc `error` rồi quyết định
-(B8 → E2 `rag_system_error`; B2/B3 → đường LLM khi `model_missing`). Lỗi hợp đồng (401/413/422/404,
+(B8 → E2 `rag_system_error`; B2 → đường LLM khi `model_missing`). Lỗi hợp đồng (401/413/422/404,
 response sai schema, văn bản quá lớn) là bug cấu hình/code → raise `MlContractError` → E9 ở boundary.
 """
 
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from app.ml.models import ClassifyOut, CountOut, EmbedOut, IntentOut, RerankOut
+from app.ml.models import ClassifyOut, CountOut, EmbedOut, RerankOut
 
 # Phase 5 gói 1 (D-52, phase5 §6.5 #10): `classify_failed` — ml-service bắt lỗi suy luận, trả 500 mã chung (không chữ đầu vào).
 type MlError = Literal["timeout", "http_5xx", "connect", "model_missing", "too_many_windows", "classify_failed"]
@@ -36,5 +36,3 @@ class MlPort(Protocol):
     async def count_tokens(self, texts: list[str]) -> MlResult[CountOut]: ...
 
     async def classify(self, text: str) -> MlResult[ClassifyOut]: ...
-
-    async def classify_intent(self, text: str) -> MlResult[IntentOut]: ...

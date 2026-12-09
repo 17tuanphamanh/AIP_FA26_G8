@@ -59,7 +59,6 @@ METRIC_SOURCES: Mapping[str, MetricSource] = MappingProxyType({
     "b2_llm_rate": _ready("audit_logs", step="B2"),
     "intent_filter_fallback_rate": _ready("audit_logs", step="B8"),
     "b3_llm_rate": _ready("audit_logs", step="B3/B4"),
-    "intent_model_version": _ready("audit_logs", step="B3/B4"),  # Phase 3–4 None (ml-service model_missing)
     "multi_intent_first_stop_to_reply_s": _ready("child_notices", "tickets"),  # F12: v_child_notices (0011) → v_leaf
     # F12: cần lượt của ticket CHA (`turns` của cha) — D-30 không cho đọc cha → pending RIÊNG, không theo `multi_intent`
     "multi_intent_messages_per_turn": _pending("d30_parent_turns", "turns", "tickets"),

@@ -14,7 +14,8 @@ không bao giờ được đọc); `id2label` của config.json có đúng một
 không khởi động (fail-closed).
 
 Phase 5 gói 1 (D-52, phase5 §6.5 #5, #9; `dac-ta-bat-2-model.md` 4.7):
-- #5 `check_model_dirs`: `GUARD_MODEL_DIR`, `INTENT_MODEL_DIR` và mọi mục trong đó, sau `resolve()`, nằm dưới `ML_MODELS_ROOT`.
+- #5 `check_model_dirs`: `GUARD_MODEL_DIR` và mọi mục trong đó, sau `resolve()`, nằm dưới `ML_MODELS_ROOT` (D-103: bỏ thư mục
+  model intent).
 - #9: `GUARD_MODEL_SHA256` và `GUARD_MANIFEST_SHA256` BẮT BUỘC khi đặt `GUARD_MODEL_DIR`. `MANIFEST.sha256` (định dạng
   `sha256sum`: `<64 hex>  <đường/tương/đối>`, không liệt kê chính nó — sinh bằng `scripts/ml/make_manifest.py`) phải đúng SHA
   ghim, liệt kê ĐÚNG tập file của thư mục (không thừa, không thiếu) và đúng SHA từng file; cấm symlink, `..`, đường tuyệt đối.
@@ -149,19 +150,18 @@ def _under(path: Path, root: Path) -> bool:
 
 def check_model_dirs(settings: MlSettings) -> None:
     """#5: thư mục model của nhóm và MỌI mục trong đó (kể cả đích symlink) nằm dưới `ML_MODELS_ROOT` sau `resolve()`."""
-    root = settings.ml_models_root
-    for name, d in (("GUARD_MODEL_DIR", settings.guard_model_dir), ("INTENT_MODEL_DIR", settings.intent_model_dir)):
-        if d is None:
-            continue
-        if not _under(d, root):
-            raise GuardLoadError(f"{name}={d} không nằm dưới ML_MODELS_ROOT={root} — từ chối khởi động")
-        if d.is_dir():
-            links = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_symlink())
-            if links:  # rglob không đi vào symlink thư mục → cấm hẳn symlink (cả thư mục intent chưa có manifest)
-                raise GuardLoadError(f"{name}: có symlink {links} — từ chối khởi động")
-            outside = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if not _under(p, root))
-            if outside:
-                raise GuardLoadError(f"{name}: {outside} trỏ ra ngoài ML_MODELS_ROOT — từ chối khởi động")
+    root, name, d = settings.ml_models_root, "GUARD_MODEL_DIR", settings.guard_model_dir
+    if d is None:
+        return
+    if not _under(d, root):
+        raise GuardLoadError(f"{name}={d} không nằm dưới ML_MODELS_ROOT={root} — từ chối khởi động")
+    if d.is_dir():
+        links = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_symlink())
+        if links:  # rglob không đi vào symlink thư mục → cấm hẳn symlink
+            raise GuardLoadError(f"{name}: có symlink {links} — từ chối khởi động")
+        outside = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if not _under(p, root))
+        if outside:
+            raise GuardLoadError(f"{name}: {outside} trỏ ra ngoài ML_MODELS_ROOT — từ chối khởi động")
 
 
 def _check_manifest(d: Path, settings: MlSettings) -> dict[str, str]:
@@ -176,7 +176,7 @@ def _check_manifest(d: Path, settings: MlSettings) -> dict[str, str]:
 def verify_manifest(
     d: Path, pinned: str, var: str, error: type[GuardLoadError] = GuardLoadError
 ) -> dict[str, str]:
-    """Manifest đúng SHA ghim (`var`), đúng tập file, đúng SHA từng file — dùng chung cho guard và intent (gói 2, D-53)."""
+    """Manifest đúng SHA ghim (`var`), đúng tập file, đúng SHA từng file (model chặn tấn công)."""
     manifest = d / MANIFEST_FILE
     if not manifest.is_file():
         raise error(f"{d}: thiếu {MANIFEST_FILE} — sinh bằng scripts/ml/make_manifest.py")
