@@ -1,7 +1,7 @@
 """Chèn PII giả (tất định) rồi cho qua ĐÚNG L0 + L1 thật (gói 1, D-52; `dac-ta-bat-2-model.md` 4.3, 6.1, 9.3).
 
-Dùng chung cho nghiệm thu thay nhãn che của B2 (`b2_tau_select.py prepare --pii-variants`) và phép đo nhãn che của B3
-(`b3_offline.py mask`). Không dùng 22 câu của Dương (chọn và nghiệm thu trên cùng câu là vòng tròn).
+Dùng cho nghiệm thu thay nhãn che của B2 (`b2_tau_select.py prepare --pii-variants`; phép đo nhãn che của B3 bằng script offline đã
+gỡ theo D-103 — bằng chứng ở tag bf94df2). Không dùng 22 câu của Dương (chọn và nghiệm thu trên cùng câu là vòng tròn).
 
 - `insert_pii(text, seed=, item_id=)`: chọn 1–3 mục trong {SĐT, email ngoài miền công ty, CCCD, số tài khoản, mật khẩu} theo
   `sha256(seed|item_id)` (cùng đầu vào → cùng kết quả), chèn vào đầu hoặc cuối câu. Giá trị giả, khớp mẫu của

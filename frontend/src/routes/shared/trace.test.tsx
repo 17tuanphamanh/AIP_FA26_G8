@@ -50,7 +50,7 @@ const TRACE: TicketTrace = {
     step(1, "B1", "identity_established"),
     step(2, "B2", "screened", { screen: { layer: "llm", p_injection: 0.03, decision: "safe" } }),
     step(3, "B3", "intent_classified", {
-      classify: { intent: "vpn", confidence: 0.95, model_probs: { vpn: 0.97, account: 0.02 }, model_version: "intent-clf@1", is_multi: false },
+      classify: { intent: "vpn", confidence: 0.95, is_multi: false },
     }),
     step(4, "B6", "diagnosed", { diagnose: { fact_keys: ["cert_expired", "device_registered"] } }),
     step(5, "B10", "deflected_info_only", { sources: [{ doc_id: "KB-VPN-001", title: "Gia hạn chứng chỉ VPN" }] }),
@@ -348,7 +348,7 @@ describe("trang dòng thời gian", () => {
     expect(titles()).toStrictEqual([
       "Xác thực người gửi: đã xác thực người gửi",
       "Kiểm tra tấn công: an toàn (model 0,03)",
-      "Phân loại: VPN — LLM 0,95, model 0,97",
+      "Phân loại: VPN — LLM 0,95",
       "Chẩn đoán: dùng 2 dữ kiện",
       "Trả lời từ tài liệu: đã trả lời hướng dẫn",
       "Đánh giá rủi ro: cần duyệt — theo luật",
@@ -359,7 +359,7 @@ describe("trang dòng thời gian", () => {
     ]);
     expect(screen.getByTestId("trace-facts").textContent).toContain("cert_expired, device_registered");
     expect(screen.getByTestId("trace-sources").textContent).toBe("Nguồn KB KB-VPN-001 — Gia hạn chứng chỉ VPN");
-    expect(screen.getByTestId("trace-model-probs").textContent?.replace(NBSP, " ")).toBe("Model: vpn 0,97 · account 0,02");
+    expect(screen.queryByTestId("trace-model-probs")).toBeNull(); // D-103: bỏ ô điểm model intent
     expect(screen.getByTestId("trace-calls").textContent).toBe("renew_vpn_cert: thành công");
     expect(calls).toStrictEqual(["GET /api/tickets/T-1/trace"]);
   });
@@ -412,7 +412,7 @@ describe("trang dòng thời gian", () => {
       ticket_id: "P-1",
       is_parent: true,
       parent_ticket_id: null,
-      steps: [step(1, "B5", "split_into_2_children", { classify: { intent: null, confidence: null, model_probs: null, model_version: null, is_multi: true } })],
+      steps: [step(1, "B5", "split_into_2_children", { classify: { intent: null, confidence: null, is_multi: true } })],
       children: [
         { ticket_id: "P-1-1", intent: "vpn", exit_code: null },
         { ticket_id: "P-1-2", intent: "account", exit_code: "E1" },

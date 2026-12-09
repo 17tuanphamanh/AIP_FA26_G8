@@ -361,7 +361,6 @@ export type AiMetrics = {
   b2_llm_rate: number | null;
   intent_filter_fallback_rate: number | null;
   b3_llm_rate: number | null;
-  intent_model_version: string | null;
   multi_intent_first_stop_to_reply_s: number | null;
   multi_intent_messages_per_turn: number | null;
 };

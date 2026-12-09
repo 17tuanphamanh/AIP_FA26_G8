@@ -86,12 +86,6 @@ async def test_a11_model_missing_single_call_no_retry() -> None:
     assert r.attempts == 0 and r.error == "model_missing" and r.data is None
 
 
-async def test_a11_model_missing_intent() -> None:
-    t = Scripted(MISSING)
-    r = await make(t).classify_intent("vpn lỗi")
-    assert (t.calls, r.attempts, r.error) == (1, 0, "model_missing")
-
-
 async def test_plain_503_is_retried_as_5xx() -> None:
     t = Scripted(httpx.Response(503, json={"status": "loading"}))
     r = await make(t).embed(["a"])
@@ -123,7 +117,6 @@ async def test_t23a_classify_too_many_windows_is_value() -> None:
     ("classify", httpx.Response(422, json={"error": "khac"})),
     ("classify", httpx.Response(422, text="khong-phai-json")),
     ("embed", httpx.Response(422, json=TOO_MANY)),  # chỉ /classify có trần cửa sổ
-    ("classify_intent", httpx.Response(422, json=TOO_MANY)),
 ])  # fmt: skip
 async def test_t23a_other_422_still_contract_error(endpoint: str, response: httpx.Response) -> None:
     t = Scripted(response)

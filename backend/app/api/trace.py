@@ -10,7 +10,8 @@ Danh sách TRẮNG (`build_trace`, hàm thuần): mỗi bước chỉ `step`, `e
 ngoài [0, 1] hoặc không phải số → bỏ. Trường thiếu → None / rỗng, không lỗi.
 Chữ tự do DUY NHẤT được trả là `close_note` của dòng đóng ca (B20, bên dưới) — lấy từ bảng `escalations` (bản đã che), KHÔNG từ audit.
 - B2: lớp chặn (`regex` | `model` | `llm`), `p_injection` (L3), `decision` (theo `event`).
-- B3/B4/B5: intent + confidence của LLM, `model_probs` (nhãn → p), `model_version`, `is_multi`.
+- B3/B4/B5: intent + confidence của LLM, `is_multi`. D-103: bỏ `model_probs`, `model_version` (model intent đã gỡ) — dòng audit cũ còn
+  các khoá đó thì bị bỏ qua như mọi khoá ngoài danh sách trắng.
 - B6/B7: tên khoá `facts` (không giá trị).
 - B10: `doc_id` + tiêu đề (`kb_documents`) của chunk đã trích dẫn (`detail.cited` = `<doc_id>#v<version>#<seq>`).
 - B13/B14 (B12): `rule_id`, `policy_decision`, `risk_level`, `decided_by`, `raw_prob`, `calibrated_prob`; mô tả luật lấy từ
@@ -204,8 +205,6 @@ class ScreenInfo(_Strict):
 class ClassifyInfo(_Strict):
     intent: str | None
     confidence: float | None
-    model_probs: dict[str, float] | None
-    model_version: str | None
     is_multi: bool | None
 
 
@@ -319,14 +318,10 @@ def _screen(row: Mapping[str, Any]) -> ScreenInfo:
 
 def _classify(row: Mapping[str, Any]) -> ClassifyInfo:
     d = _detail(row)
-    raw = d.get("model_probs")
-    probs = None
-    if isinstance(raw, Mapping):
-        probs = {k: p for k, v in raw.items() if _ident(k) is not None and (p := _prob(v)) is not None}
     return ClassifyInfo(
         intent=_ident(d.get("intent")) or _ident(row.get("intent")),
         confidence=_prob(d["confidence"] if d.get("confidence") is not None else row.get("confidence")),
-        model_probs=probs, model_version=_ident(d.get("model_version")), is_multi=_bool(d.get("is_multi")),
+        is_multi=_bool(d.get("is_multi")),
     )  # fmt: skip
 
 

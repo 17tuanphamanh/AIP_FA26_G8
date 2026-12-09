@@ -32,9 +32,9 @@ PENDING_METRICS = {PER_TURN}
 
 def test_metric_sources_equal_response_keys_both_ways() -> None:
     assert len(BUSINESS_METRICS) == 10  # quét rỗng thì đỏ, không xanh giả
-    assert len(AI_METRICS) == 14  # Q-M9-A2-6: 12 dòng bảng 5.2 = 14 khóa
+    assert len(AI_METRICS) == 13  # Q-M9-A2-6: 12 dòng bảng 5.2 = 14 khóa; D-103: bỏ intent_model_version → 13
     assert not set(BUSINESS_METRICS) & set(AI_METRICS)
-    assert len(METRIC_SOURCES) >= 24
+    assert len(METRIC_SOURCES) == 23  # D-103: 10 + 13 (trước ≥ 24 với 14 khoá AI) — đếm đúng, chặt hơn sàn cũ
     assert set(METRIC_SOURCES) == set(BUSINESS_METRICS) | set(AI_METRICS)
 
 
@@ -55,7 +55,7 @@ def test_is_pending_values() -> None:
     assert is_pending("multi_intent") is False
     for key in PENDING_METRICS:
         assert is_pending(key) is True, key
-    for key in set(METRIC_SOURCES) - PENDING_METRICS:  # gồm b2_llm_rate, b3_llm_rate, intent_model_version, first_stop
+    for key in set(METRIC_SOURCES) - PENDING_METRICS:  # gồm b2_llm_rate, b3_llm_rate, first_stop
         assert is_pending(key) is False, key
 
 

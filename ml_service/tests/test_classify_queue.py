@@ -1,7 +1,7 @@
 """Gói 1 (D-52) DỪNG 2 — ml-service: hàng chờ riêng cho classify (4.6, nợ #3) và lỗi suy luận → `classify_failed` (nợ #10).
 
 Viết TỪ ĐẶC TẢ, trước code: `docs/spec/claude/dac-ta-bat-2-model.md` mục 4.6 (`ML_CLASSIFY_CONCURRENCY` mặc định 1, MỘT
-semaphore cho `/classify` + `/classify_intent`, tách khỏi embed/rerank — test: 2 request song song, một đang rerank; lỗi suy
+semaphore cho `/classify` (D-103: endpoint intent đã gỡ), tách khỏi embed/rerank — test: 2 request song song, một đang rerank; lỗi suy
 luận trả `{"error": "classify_failed"}` 500, không có chữ đầu vào), 4.7 #10 (log tên lớp lỗi), mục 8 (mutation 9: classify
 dùng chung hàng chờ); `PLAN-B2REVIEW.md` bảng 3.3 E.
 

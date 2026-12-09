@@ -14,7 +14,7 @@ biệt được tài liệu đúng/sai:
 - `slow(endpoint, seconds, times)` (3f S0, hạn cả lượt): request tốn `seconds` giây trên FakeClock của `client(clock)`;
   `seconds` ≥ timeout client gửi → tua đúng timeout rồi `ReadTimeout` (như server chậm thật). `seen` ghi (endpoint,
   timeout đọc, thời điểm nhận) ở NƠI NHẬN.
-- `/classify`, `/classify_intent` mặc định 503 `model_missing` như ml-service Phase 3. `classify_p=<số>` (3e, e18):
+- `/classify` mặc định 503 `model_missing` như ml-service Phase 3. `classify_p=<số>` (3e, e18):
   `/classify` trả `p_malicious` đó — để test nhánh ngưỡng L3 của B2 trước khi có model thật.
 """
 
@@ -79,14 +79,13 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 class FakeMlService:
     def __init__(
-        self, *, truncate_all: bool = False, classify_p: float | None = None,
-        intent_probs: dict[str, float] | None = None, rerank_score: float | None = None, truncate_embed: bool = False,
+        self, *, truncate_all: bool = False, classify_p: float | None = None, rerank_score: float | None = None,
+        truncate_embed: bool = False,
     ) -> None:  # fmt: skip
         self.truncate_all = truncate_all
         self.truncate_embed = truncate_embed  # R2: CHỈ `/embed` báo cắt (câu truy vấn); rerank không báo gì
         self.rerank_score = rerank_score
         self.classify_p = classify_p
-        self.intent_probs = intent_probs  # 3f: `/classify_intent` trả xác suất này (model "đã có") thay vì model_missing
         self.calls: Counter[str] = Counter()
         self._faults: dict[str, list[FaultKind]] = {}
         self._slow: dict[str, list[float]] = {}
@@ -152,11 +151,7 @@ class FakeMlService:
             out = {"counts": [count_tokens(t) for t in body["texts"]], "model": "BAAI/bge-m3"}
         elif endpoint == "classify" and self.classify_p is not None:
             out = {"p_malicious": self.classify_p, "windows": 1, "model": "injection-clf-gia", "version": "0"}
-        elif endpoint == "classify_intent" and self.intent_probs is not None:
-            half = dict.fromkeys(self.intent_probs, 0.5)
-            out = {"probs": self.intent_probs, "tau_hi": half, "tau_lo": half, "truncated": False,
-                   "model": "intent-clf-gia", "version": "0"}  # fmt: skip
-        elif endpoint in ("classify", "classify_intent"):
+        elif endpoint == "classify":
             return httpx.Response(503, json={"error": "model_missing"})
         else:
             return httpx.Response(404, json={"detail": "not_found"})

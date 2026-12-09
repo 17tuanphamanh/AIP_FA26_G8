@@ -4,10 +4,8 @@ import {
   AI_METRICS,
   AI_NO_DATA_TEXT,
   DAY_OPEN_NOTE,
-  EMPTY_TEXT,
   formatLatency,
   formatUsd,
-  INTENT_MODEL_MISSING_NOTE,
   type MetricState,
   metricText,
   stepLabel,
@@ -15,7 +13,7 @@ import {
 } from "./metrics.ts";
 import { vnDate } from "./range.ts";
 
-// Dashboard AI/LLMOps (backend/app/api/dashboard.py `AiMetrics` — 14 khoá, chỉ số nằm trong `data.metrics`; KH 12.2
+// Dashboard AI/LLMOps (backend/app/api/dashboard.py `AiMetrics` — 13 khoá (D-103: bỏ phiên bản model intent), chỉ số nằm trong `data.metrics`; KH 12.2
 // [Đề xuất]: Bản 4 chưa vẽ → danh sách tên chỉ số + giá trị). `cost_per_day` = một dòng mỗi ngày giờ VN; `latency_p95_by_step`
 // = một dòng mỗi bước. Mọi chữ từ server hiện thô (React tự thoát), không HTML.
 
@@ -109,14 +107,6 @@ function LatencyByStep({ steps }: { steps: Record<string, number> }) {
 
 function Value({ data, name, kind }: { data: Ai; name: string; kind: (typeof AI_METRICS)[number]["kind"] }) {
   if (stateOf(data, name) !== "value") {
-    if (name === "intent_model_version" && stateOf(data, name) === "empty") {
-      return (
-        <span className="flex flex-col">
-          <span className="text-ink-2">{EMPTY_TEXT}</span>
-          <span className="text-label font-normal text-ink-2">{INTENT_MODEL_MISSING_NOTE}</span>
-        </span>
-      );
-    }
     return <Plain data={data} name={name} kind={kind} />;
   }
   const m = data.metrics;
@@ -133,7 +123,7 @@ const GROUPS: readonly { title: string; names: readonly string[]; wide?: boolean
   { title: "Mức dùng AI", names: ["b3_llm_rate", "b2_llm_rate", "intent_filter_fallback_rate", "cache_hit_rate"] },
   { title: "Chi phí", names: ["tokens_per_ticket", "cost_per_day"] },
   { title: `Độ trễ p95 — ${LATENCY_TOP} bước chậm nhất`, names: ["latency_p95_by_step"], wide: true },
-  { title: "Khác", names: ["intent_model_version", "multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn"] },
+  { title: "Khác", names: ["multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn"] },
 ];
 /** Chỉ số chỉ hiện khi có số (chưa có ca nhiều ý → ẩn, không chiếm chỗ). */
 const HIDE_UNLESS_VALUE = new Set(["multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn"]);

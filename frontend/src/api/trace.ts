@@ -58,7 +58,6 @@ const shape =
       Object.hasOwn(fields, k) ? fields[k]!(v[k]) : Object.hasOwn(optional, k) ? optional[k]!(v[k]) : false,
     );
   };
-const probMap: Check = (v) => isRecord(v) && Object.values(v).every(prob);
 
 const screen = shape({
   layer: nullable(oneOf("regex", "model", "llm")),
@@ -68,8 +67,6 @@ const screen = shape({
 const classify = shape({
   intent: nullable(str),
   confidence: nullable(prob),
-  model_probs: nullable(probMap),
-  model_version: nullable(str),
   is_multi: nullable(bool),
 });
 const diagnose = shape({ fact_keys: listOf(str) });

@@ -176,7 +176,6 @@ const AI_METRICS_BODY: AiMetrics = {
   b2_llm_rate: 0.12,
   intent_filter_fallback_rate: null,
   b3_llm_rate: 1,
-  intent_model_version: "intent-clf-2026.09.20",
   multi_intent_first_stop_to_reply_s: null,
   multi_intent_messages_per_turn: null,
 };
@@ -329,10 +328,10 @@ describe("t55: tab AI — 14 chỉ số đúng thứ tự backend; tỉ lệ, 0 
     expect(rows.map((r) => r.dataset.metric)).toStrictEqual([
       "e2_llm_count", "e9_count", "json_invalid_first_try_rate", "fallback_rate",
       "b3_llm_rate", "b2_llm_rate", "intent_filter_fallback_rate", "cache_hit_rate",
-      "tokens_per_ticket", "cost_per_day", "latency_p95_by_step", "intent_model_version",
-    ]); // fmt: skip
+      "tokens_per_ticket", "cost_per_day", "latency_p95_by_step",
+    ]); // fmt: skip — D-103: bỏ ô phiên bản model intent
     expect(new Set([...rows.map((r) => r.dataset.metric), "multi_intent_first_stop_to_reply_s", "multi_intent_messages_per_turn"])).toStrictEqual(new Set(Object.keys(AI_METRICS_BODY)));
-    expect(rows).toHaveLength(12);
+    expect(rows).toHaveLength(11);
     for (const r of rows) expect([r.textContent!.includes(r.dataset.metric!), r.getAttribute("title")]).toStrictEqual([false, r.dataset.metric]);
     const row = (name: string) => rows.find((r) => r.dataset.metric === name)!;
     const value = (name: string) => row(name).lastElementChild!.textContent;
@@ -343,8 +342,7 @@ describe("t55: tab AI — 14 chỉ số đúng thứ tự backend; tỉ lệ, 0 
     expect([row("intent_filter_fallback_rate").dataset.state, value("intent_filter_fallback_rate")]).toStrictEqual(["empty", `—${EMPTY_NOTE}`]);
     expect([row("tokens_per_ticket").dataset.state, value("tokens_per_ticket")]).toStrictEqual(["empty", `—${EMPTY_NOTE}`]);
     expect(rows.some((r) => r.dataset.metric === "multi_intent_messages_per_turn")).toBe(false);
-    expect(value("intent_model_version")).toBe("intent-clf-2026.09.20");
-    expect(row("intent_model_version").dataset.state).toBe("value");
+    expect(rows.some((r) => r.dataset.metric === "intent_model_version")).toBe(false); // D-103
     const aiCall = calls.find((c) => pathOf(c.url) === "/api/dashboard/ai")!;
     expect(queryOf(aiCall.url).get("from")).toMatch(/\+07:00$/);
   });
@@ -1465,13 +1463,12 @@ describe("t116 (P9): tab AI — cost_per_day theo ngày VN (T17:00Z → hôm sau
     expect(text(screen.getByTestId("ai-cost-total"))).toBe("4,0235 USD");
   });
 
-  it("latency {} và cost [] → 'Không có dữ liệu trong khoảng này.'; cost null → '—'; intent null → '—' + 'Chưa ghi nhận phiên bản model'", async () => {
-    dashboardServer({ ai: () => json(200, ai({ latency_p95_by_step: {}, cost_per_day: [], intent_model_version: null })) });
+  it("latency {} và cost [] → 'Không có dữ liệu trong khoảng này.'; cost null → '—'", async () => {
+    dashboardServer({ ai: () => json(200, ai({ latency_p95_by_step: {}, cost_per_day: [] })) });
     renderAt("/dashboard");
     await openAi();
     expect([row("latency_p95_by_step").dataset.state, value("latency_p95_by_step")]).toStrictEqual(["value", "Không có dữ liệu trong khoảng này."]);
     expect(value("cost_per_day")).toBe("Không có dữ liệu trong khoảng này.");
-    expect([row("intent_model_version").dataset.state, value("intent_model_version")]).toStrictEqual(["empty", "—Chưa ghi nhận phiên bản model"]);
     cleanup();
     dashboardServer({ ai: () => json(200, ai({ cost_per_day: null })) });
     renderAt("/dashboard");

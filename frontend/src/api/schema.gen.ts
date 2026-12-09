@@ -731,8 +731,6 @@ export interface components {
             intent_filter_fallback_rate: number | null;
             /** B3 Llm Rate */
             b3_llm_rate: number | null;
-            /** Intent Model Version */
-            intent_model_version: string | null;
             /** Multi Intent First Stop To Reply S */
             multi_intent_first_stop_to_reply_s: number | null;
             /** Multi Intent Messages Per Turn */
@@ -951,12 +949,6 @@ export interface components {
             intent: string | null;
             /** Confidence */
             confidence: number | null;
-            /** Model Probs */
-            model_probs: {
-                [key: string]: number;
-            } | null;
-            /** Model Version */
-            model_version: string | null;
             /** Is Multi */
             is_multi: boolean | null;
         };

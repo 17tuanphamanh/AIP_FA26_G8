@@ -125,7 +125,7 @@ async def test_select_nodes_uses_fake_b03_when_fake_scenario_set() -> None:
     with run(MemoryAudit()):
         out = await nodes["b03_classify"](_classify_state())
     assert (out["status"], out["exit_code"]) == (S_ESCALATED, "E1")  # từ scenario
-    assert h.ml.calls["classify_intent"] == 0
+    assert not h.ml.calls
 
 
 async def test_select_nodes_uses_real_b03_when_fake_scenario_unset() -> None:
@@ -141,7 +141,7 @@ async def test_select_nodes_uses_real_b03_when_fake_scenario_unset() -> None:
     with run(MemoryAudit()):
         out = await nodes["b03_classify"](_classify_state())
     assert (out["exit_code"], out["escalation_reason_detail"]) == ("E1", "out_of_scope")  # từ LLM, không từ scenario
-    assert len(gw.llm.calls_for("b03_classify")) == 1 and h.ml.calls["classify_intent"] == 1
+    assert len(gw.llm.calls_for("b03_classify")) == 1 and not h.ml.calls  # D-103: B3 không gọi ml-service
 
 
 def _diag_state() -> dict[str, Any]:

@@ -51,8 +51,8 @@ async def test_model_missing_and_classifiers() -> None:
     fake = FakeMlService().fail_next("embed", "model_missing")
     r = await fake.client().embed(["a"])
     assert (r.error, r.attempts, fake.calls["embed"]) == ("model_missing", 0, 1)
-    c = await fake.client().classify_intent("vpn lỗi")
-    assert c.error == "model_missing" and fake.calls["classify_intent"] == 1
+    c = await fake.client().classify("vpn lỗi")
+    assert c.error == "model_missing" and fake.calls["classify"] == 1
 
 
 async def test_truncate_all_flag() -> None:

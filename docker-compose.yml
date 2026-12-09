@@ -204,9 +204,9 @@ services:
   # trên) từ Q-3a-16 (S9, PLAN-3c mục 6.2): mặc định 4 = tier ② đo trên CPU dev — không rỗng.
   # Phase 5 (T23a, ML-GAN — D-44): model phân loại của nhóm (P11) ở TEAM_MODELS_DIR (mặc định ./ml_models) mount
   # read-only vào /ml_models.
-  # GUARD_MODEL_DIR / INTENT_MODEL_DIR là đường dẫn TRONG container; rỗng = không nạp → /classify, /classify_intent
-  # 503 model_missing như Phase 3; có đặt → nạp model đó, SHA-256 trọng số + manifest bắt buộc, lệch → ml-service không
-  # khởi động. Gói 2 (D-53): INTENT_MODEL_DIR = bản safetensors (scripts/ml/convert_intent_pt.py), thêm ~1,2 GB RAM.
+  # GUARD_MODEL_DIR là đường dẫn TRONG container; rỗng = không nạp → /classify 503 model_missing như Phase 3; có đặt →
+  # nạp model đó, SHA-256 trọng số + manifest bắt buộc, lệch → ml-service không khởi động. D-103 (07/12): đã gỡ model
+  # intent của B3 (gói 2, D-53) — không còn biến môi trường nào cho nó.
   ml-service:
     restart: unless-stopped  # O3 (soát 12/11): bị kill (OOM) giữa buổi demo thì tự lên lại
     build:
@@ -223,10 +223,6 @@ services:
       # GUARD_MODEL_SHA256 và GUARD_MANIFEST_SHA256 BẮT BUỘC — thiếu/lệch → ml-service không khởi động (cả stack đứng).
       # ML_CLASSIFY_CONCURRENCY, ML_MODELS_ROOT không truyền: mặc định ở ml_service/app/settings.py (như ML_MAX_CONCURRENCY).
       GUARD_MANIFEST_SHA256: ${GUARD_MANIFEST_SHA256:-}
-      INTENT_MODEL_DIR: ${INTENT_MODEL_DIR:-}
-      # Gói 2 (D-53): SHA-256 của model.safetensors và của MANIFEST.sha256 trong INTENT_MODEL_DIR — bắt buộc khi đặt dir.
-      INTENT_MODEL_SHA256: ${INTENT_MODEL_SHA256:-}
-      INTENT_MANIFEST_SHA256: ${INTENT_MANIFEST_SHA256:-}
     volumes:
       - ${MODELS_DIR:-./models}:/models:ro
       - ${TEAM_MODELS_DIR:-./ml_models}:/ml_models:ro

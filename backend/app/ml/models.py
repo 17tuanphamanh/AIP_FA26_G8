@@ -38,11 +38,3 @@ class ClassifyOut(_Out):  # injection-clf (Phase 5) — Phase 3 luôn model_miss
     model: str
     version: str
 
-
-class IntentOut(_Out):  # intent-clf đa nhãn (Phase 5, D-32) — Phase 3 luôn model_missing
-    probs: dict[str, float]
-    tau_hi: dict[str, float]
-    tau_lo: dict[str, float]
-    truncated: bool
-    model: str
-    version: str

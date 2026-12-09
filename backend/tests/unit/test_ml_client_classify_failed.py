@@ -4,7 +4,7 @@ Viết TỪ ĐẶC TẢ, trước code: `docs/spec/claude/dac-ta-bat-2-model.md`
 `_is_l3_error`, ánh xạ ở `_post` — không thì rơi xuống `MlContractError` → E9), 4.6 (lỗi suy luận trả `{"error":
 "classify_failed"}` 500, backend KHÔNG thử lại mã này; `/classify` không thử lại khi timeout, vẫn thử lại khi mất kết nối,
 5xx), 4.7 #8 (`ClassifyOut.p_malicious: Field(ge=0, le=1)`, không nhận NaN/inf → `MlContractError`), 4.7 #10
-(`/classify`, `/classify_intent` cùng trả `classify_failed`); `PLAN-B2REVIEW.md` bảng 3.3 E (phần client), mục 8.
+(`/classify` trả `classify_failed`; D-103: endpoint intent đã gỡ); `PLAN-B2REVIEW.md` bảng 3.3 E (phần client), mục 8.
 
 Khuôn: `test_ml_client.py` (transport `Scripted`, đếm request ở nơi nhận).
 """
@@ -61,11 +61,17 @@ async def test_ml_error_literal_has_classify_failed() -> None:
     assert "classify_failed" in typing.get_args(alias)
 
 
-@pytest.mark.parametrize("endpoint", ["classify", "classify_intent"])
-async def test_classify_failed_is_value_one_request(endpoint: str) -> None:
+async def test_classify_failed_is_value_one_request() -> None:
     t = Scripted(httpx.Response(500, json=FAILED), classify_ok(0.1))
-    r = await getattr(make(t), endpoint)("văn bản")
+    r = await make(t).classify("văn bản")
     assert (t.calls, r.error, r.data) == (1, "classify_failed", None)  # không thử lại
+
+
+async def test_classify_failed_only_for_classify() -> None:
+    """D-103: chỉ `/classify` có mã `classify_failed` — 500 cùng body ở endpoint khác vẫn là 5xx, có thử lại."""
+    t = Scripted(httpx.Response(500, json=FAILED))
+    r = await make(t).embed(["a"])
+    assert (t.calls, r.error) == (3, "http_5xx")
 
 
 async def test_plain_500_classify_still_retried() -> None:

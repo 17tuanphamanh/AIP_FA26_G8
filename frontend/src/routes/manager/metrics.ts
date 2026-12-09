@@ -138,7 +138,7 @@ export const E1_LABEL: Record<string, string> = {
  */
 export const WEIGHT_GROUP_LABEL: Record<string, string> = { routine: "Thường", approval: "Cần duyệt", sensitive: "Nhạy cảm" };
 
-/** Tab AI (§5.2; backend api/dashboard.py `AiMetrics` — đủ 14 khoá, đúng thứ tự): nhãn + loại. */
+/** Tab AI (§5.2; backend api/dashboard.py `AiMetrics` — đủ 13 khoá, đúng thứ tự; D-103: bỏ phiên bản model intent): nhãn + loại. */
 /** `ma`: mã bước / mã kết thúc liên quan — hiện SAU nhãn, chữ nhỏ (bảng ĐP 23:10: nhãn không chứa mã). */
 export const AI_METRICS: readonly { name: string; label: string; kind: MetricKind; ma?: string }[] = [
   { name: "tokens_per_ticket", label: "Token mỗi yêu cầu", kind: "count" },
@@ -152,12 +152,10 @@ export const AI_METRICS: readonly { name: string; label: string; kind: MetricKin
   { name: "b2_llm_rate", label: "Kiểm tra tấn công phải dùng AI (lớp 4)", kind: "rate", ma: "B2" },
   { name: "intent_filter_fallback_rate", label: "Tra cứu tài liệu phải nới bộ lọc loại yêu cầu", kind: "rate", ma: "B8" },
   { name: "b3_llm_rate", label: "Phân loại phải dùng AI", kind: "rate", ma: "B3" },
-  { name: "intent_model_version", label: "Phiên bản model ý định", kind: "number" },
   { name: "multi_intent_first_stop_to_reply_s", label: "Nhiều ý: từ lúc dừng đầu tới câu trả lời (giây)", kind: "number" },
   { name: "multi_intent_messages_per_turn", label: "Nhiều ý: số tin mỗi lượt", kind: "number" },
 ];
 export const AI_NO_DATA_TEXT = "Không có dữ liệu trong khoảng này.";
-export const INTENT_MODEL_MISSING_NOTE = "Chưa ghi nhận phiên bản model";
 export const DAY_OPEN_NOTE = "chưa hết ngày";
 export const E3_TRUNCATED_TEXT = "Chỉ hiện 100 ca mới nhất.";
 export const WINDOW_INVALID_TEXT = "Khoảng thời gian không hợp lệ — kiểm tra ngày giờ của máy rồi tải lại.";

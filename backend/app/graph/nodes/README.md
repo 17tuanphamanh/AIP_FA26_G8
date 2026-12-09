@@ -28,8 +28,8 @@ Node của graph, một file mỗi nhánh (b01_identity.py … b20_audit.py). Xe
   `recover_exhausted` trên ticket đã có `begun` (theo ticket) → E7 `execution_interrupted`. Việc treo 21: lỗi nổi lên
   boundary ở BẤT KỲ node nào (goto cuối B17, B19…) trên ticket đã có `begun` → E7 `execution_interrupted` + cùng câu
   (`graph/boundary.py`, `RunContext.txlog`).
-- `b03_classify.py`: node THẬT (Phase 3 chặng 3f, chỉ VPN) — `deps.ml.classify_intent` (Phase 3 `model_missing`) → LLM
-  fast `b03_classify` (prompt v2). Thứ tự kiểm cố định: ngoài phạm vi → ≥ 2 ý (đếm MỌI ý, câu xã giao không là ý) →
+- `b03_classify.py`: node THẬT (Phase 3 chặng 3f, chỉ VPN) — LLM fast `b03_classify` (prompt v2; D-103: không gọi model
+  intent của ml-service). Thứ tự kiểm cố định: ngoài phạm vi → ≥ 2 ý (đếm MỌI ý, câu xã giao không là ý) →
   confidence < `TAU_INTENT` → intent chưa bật (E1, `step="B4"`); lỗi LLM / hết hạn lượt → E2. Slot CHỈ qua
   `domain.slots.sanitize_slots` (bỏ key trùng fact, key lạ, > 100 ký tự, mã/lý do không có trong câu); `facts={}`.
   Điểm log 1 ở mọi nhánh, không câu người dùng, không giá trị slot, key lạ ghi `"<unknown>"`.

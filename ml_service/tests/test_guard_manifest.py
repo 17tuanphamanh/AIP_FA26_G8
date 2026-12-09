@@ -1,7 +1,7 @@
 """Gói 1 (D-52) DỪNG 2 — nợ bảo mật #5 (gốc model) và #9 (SHA bắt buộc + `MANIFEST.sha256`) của ml-service.
 
-Viết TỪ ĐẶC TẢ, trước code: `docs/spec/claude/dac-ta-bat-2-model.md` mục 4.7 (#5: `GUARD_MODEL_DIR`, `INTENT_MODEL_DIR` sau
-`resolve()` nằm dưới gốc `ML_MODELS_ROOT` (mặc định `/ml_models`), mọi file trong thư mục cũng vậy; #9: `GUARD_MODEL_SHA256`
+Viết TỪ ĐẶC TẢ, trước code: `docs/spec/claude/dac-ta-bat-2-model.md` mục 4.7 (#5: `GUARD_MODEL_DIR` — D-103: bỏ thư mục model
+intent — sau `resolve()` nằm dưới gốc `ML_MODELS_ROOT` (mặc định `/ml_models`), mọi file trong thư mục cũng vậy; #9: `GUARD_MODEL_SHA256`
 bắt buộc khi đặt `GUARD_MODEL_DIR`; `MANIFEST.sha256` liệt kê mọi file kèm SHA, `GUARD_MANIFEST_SHA256` ghim SHA của chính
 manifest; đúng tập file (không thừa, không thiếu), cấm symlink, `..`, đường tuyệt đối; manifest không liệt kê chính nó),
 mục 8; `PLAN-B2REVIEW.md` bảng 3.3 E, mục 8 (`MlSettings.ml_models_root`, `guard_manifest_sha256`,
@@ -217,28 +217,23 @@ def test_guard_dir_escaping_with_dotdot_refused(settings: MlSettings, root: Path
         _g().check_model_dirs(s)
 
 
-def test_intent_dir_outside_root_refused(settings: MlSettings, root: Path, tmp_path: Path) -> None:
-    outside = tmp_path / "intent-ngoai"
-    outside.mkdir()
-    s = settings.model_copy(update={"ml_models_root": root, "intent_model_dir": outside})
-    with pytest.raises(GuardLoadError):
-        _g().check_model_dirs(s)
-
-
 def test_dirs_inside_root_accepted(settings: MlSettings, root: Path, guard_dir: Path) -> None:
-    intent = root / "intent-clf" / "v3.1-seed42"
-    intent.mkdir(parents=True)
-    s = settings.model_copy(update={"ml_models_root": root, "guard_model_dir": guard_dir, "intent_model_dir": intent})
+    s = settings.model_copy(update={"ml_models_root": root, "guard_model_dir": guard_dir})
     _g().check_model_dirs(s)  # không ném
 
 
-def test_intent_outside_root_blocks_startup_before_torch(settings: MlSettings, root: Path, tmp_path: Path) -> None:
-    """Loader THẬT (như `test_sha_mismatch_blocks_startup_before_torch`): từ chối khởi động trước khi đụng torch."""
+def test_no_model_dir_accepted(settings: MlSettings, root: Path) -> None:
+    _g().check_model_dirs(settings.model_copy(update={"ml_models_root": root}))  # không đặt GUARD_MODEL_DIR → không kiểm gì
+
+
+def test_guard_outside_root_blocks_startup_before_torch(settings: MlSettings, root: Path, tmp_path: Path) -> None:
+    """Loader THẬT (như `test_sha_mismatch_blocks_startup_before_torch`): từ chối khởi động trước khi đụng torch. D-103: trước
+    kiểm bằng thư mục model intent — nay bằng `GUARD_MODEL_DIR`."""
     for ref in read_lock(settings.models_lock).values():
         (settings.models_dir / ref.dirname).mkdir(parents=True)
-    outside = tmp_path / "intent-ngoai"
+    outside = tmp_path / "guard-ngoai"
     outside.mkdir()
-    s = settings.model_copy(update={"ml_models_root": root, "intent_model_dir": outside})
+    s = settings.model_copy(update={"ml_models_root": root, "guard_model_dir": outside})
     with pytest.raises(GuardLoadError), TestClient(create_app(s, loader=load_models)):
         pass
 
@@ -252,13 +247,3 @@ def test_fifo_in_guard_dir_refused(settings: MlSettings, root: Path, guard_dir: 
     os.mkfifo(guard_dir / "ong.fifo")  # không phải file thường → không được lọt khỏi so sánh tập file
     with pytest.raises(GuardLoadError, match="ong.fifo"):
         check_guard(_ok(settings, root, guard_dir))
-
-
-def test_symlink_in_intent_dir_refused(settings: MlSettings, root: Path) -> None:
-    intent = root / "intent-clf" / "v3.1-seed42"
-    intent.mkdir(parents=True)
-    (root / "khac").mkdir()
-    (intent / "lien-ket").symlink_to(root / "khac")  # trỏ trong gốc vẫn cấm: rglob không đi vào symlink thư mục
-    s = settings.model_copy(update={"ml_models_root": root, "intent_model_dir": intent})
-    with pytest.raises(GuardLoadError, match="lien-ket"):
-        _g().check_model_dirs(s)

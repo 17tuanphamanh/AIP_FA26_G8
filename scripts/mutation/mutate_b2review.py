@@ -70,7 +70,7 @@ _QUEUE = "    classify_limiter = asyncio.Semaphore(settings.ml_classify_concurre
 _MANIFEST = "    hashes = _check_manifest(d, settings)  # gói 1 #9 — băm mỗi file MỘT lần (trọng số ~1,1 GB)\n"
 _F5 = "        and to not in {S_CLASSIFYING, S_BLOCKED, S_ESCALATED},\n"
 _ACTIVE_ENV = '        if self.b2_classifier_mode == "active" and self.app_env not in B2_ACTIVE_ENVS:\n'
-_FAILED_500 = '        return endpoint in CLASSIFY_ENDPOINTS and _error_code(response) == "classify_failed"\n'
+_FAILED_500 = '        return endpoint == "classify" and _error_code(response) == "classify_failed"\n'
 _NO_RETRY = 'NO_TIMEOUT_RETRY = frozenset({"classify"})  # gói 1 (ĐT 4.6): timeout không thử lại\n'
 _CONNECT = '            except httpx.ConnectError:\n                kind = "connect"\n                raise\n'
 _L3_RETURN = "            if _is_l3_error(endpoint, response):\n"
@@ -123,7 +123,7 @@ MUTATIONS_ALL: list[Mutation] = [
              [one(SETTINGS, _ACTIVE_ENV, '        if self.b2_classifier_mode == "active":  # MUTATION M-B2R-X2\n')],
              BE, ["test_active_in_dev_test_accepted[dev]", "test_active_in_dev_test_accepted[test]"]),
     Mutation("M-B2R-X3 mọi 500 của classify thành classify_failed",
-             [one(CLIENT, _FAILED_500, "        return endpoint in CLASSIFY_ENDPOINTS  # MUTATION M-B2R-X3\n")],
+             [one(CLIENT, _FAILED_500, '        return endpoint == "classify"  # MUTATION M-B2R-X3\n')],
              BE, ["test_plain_500_classify_still_retried"]),
     Mutation("M-B2R-X4 không thử lại timeout cả ở embed",
              [one(CLIENT, _NO_RETRY, 'NO_TIMEOUT_RETRY = frozenset({"classify", "embed"})  # MUTATION M-B2R-X4\n')],

@@ -16,9 +16,8 @@ BODIES = {
     "/rerank": {"query": "vpn", "passages": ["vpn lỗi"]},
     "/count_tokens": {"texts": ["xin chào"]},
     "/classify": {"text": "xin chào"},
-    "/classify_intent": {"text": "xin chào"},
 }
-OK = {"/embed": 200, "/rerank": 200, "/count_tokens": 200, "/classify": 503, "/classify_intent": 503}
+OK = {"/embed": 200, "/rerank": 200, "/count_tokens": 200, "/classify": 503}
 
 
 @pytest.mark.parametrize("path", sorted(BODIES))

@@ -100,7 +100,6 @@ pythonpath = ["backend"]
 addopts = "-q --import-mode=importlib"
 markers = [
     "ml_real: cần model/tokenizer thật (make models) — chỉ chạy bằng `make test-ml`, không vào make test/CI",
-    "ml_torch: cần torch (nhóm uv `ml`), model giả nhỏ, không mạng — chạy bằng `make test-ml`; thiếu torch thì bỏ qua (CI)",
     "tokenizer_real: cần tokenizer bge-m3 thật (make tokenizer) — chạy trong make test; thiếu: local skip, CI FAIL",
 ]
 
