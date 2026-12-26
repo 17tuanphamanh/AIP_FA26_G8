@@ -111,7 +111,7 @@ STOP = {"step": "B11", "event": "requester_confirmation_closed"}
 def test_requester_stop_needs_the_exact_receipt(stop: str) -> None:
     before, good = requester_stop(stop)
     frm, to = states.S_CLARIFYING, states.S_REJECTED
-    states.check_transition(before, frm, to, **STOP, fields=good)
+    states.check_transition(before, frm, to, step=STOP["step"], event=STOP["event"], fields=good)
     other = "expired" if stop == "cancelled" else "cancelled"
     changed = {**good["action_consent"], "nonce": "0" * 12}
     confirmed = {**good["action_consent"], "selected": "confirmed"}
@@ -129,7 +129,7 @@ def test_requester_stop_needs_the_exact_receipt(stop: str) -> None:
     ]
     for state, fields, where in refused:
         with pytest.raises(states.IllegalTransition):
-            states.check_transition(state, frm, to, **where, fields=fields)
+            states.check_transition(state, frm, to, step=where["step"], event=where["event"], fields=fields)
 
 
 def test_every_node_except_audit_has_gotos() -> None:
