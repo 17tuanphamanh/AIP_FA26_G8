@@ -149,9 +149,70 @@ def test_render_answer_numbered_steps_and_dedup_sources() -> None:
     body = render_answer("  Bạn làm như sau.  ", ["Mở ABC Connect", " ", "Chọn SSTP"], [TOP[1], TOP[0], TOP[1]])
     assert body == (
         f"Bạn làm như sau.\n\n1. Mở ABC Connect\n2. Chọn SSTP\n\n{ANSWER_CLOSING}\n\n"  # Q2 M2: câu kết sau các bước
-        "Nguồn:\n- Lỗi 809 › Mục 2\n- VPN công ty › Mục 1"
+        "Nguồn:\n- Lỗi 809 › Mục 2.\n- VPN công ty › Mục 1."
     )
-    assert render_answer("Trả lời.", None, [TOP[0]]) == "Trả lời.\n\nNguồn:\n- VPN công ty › Mục 1"
+    assert render_answer("Trả lời.", None, [TOP[0]]) == "Trả lời.\n\nNguồn:\n- VPN công ty › Mục 1."
+
+
+def _account_source_refs() -> list[ChunkRef]:
+    """Cấu trúc trích dẫn FA07 gây chặn nhầm xuyên dòng trên dữ liệu tổng hợp."""
+    return [
+        _ref("KB-ACC-004", 0, 0.88, "Đổi mật khẩu email khác đổi mật khẩu Windows").model_copy(
+            update={"heading_path": "Xác định đúng hệ thống đang gặp vấn đề"}
+        ),
+        _ref("KB-ACC-001", 2, 0.82, "Tự đặt lại mật khẩu tài khoản cá nhân").model_copy(
+            update={"heading_path": "Sau khi đặt lại mật khẩu"}
+        ),
+        _ref("KB-ACC-002", 0, 0.79, "Tài khoản bị khóa: nguyên nhân và cách mở").model_copy(
+            update={"heading_path": "Xác định tình trạng tài khoản"}
+        ),
+    ]
+
+
+def test_source_boundary_avoids_exact_false_secret_and_preserves_real_guard() -> None:
+    guard = OutputGuard.from_config(CONFIG, [CANARY])
+    refs = _account_source_refs()
+    body = "Bạn vui lòng ghi lại lỗi đăng nhập Windows nếu có."
+    old = body + "\n\nNguồn:\n" + "\n".join(f"- {c.title} › {c.heading_path}" for c in refs)
+    assert guard.violation(old) == "secret"  # FA07 exact legacy footer
+    rendered = render_answer(body, None, refs)
+    assert guard.violation(rendered) is None
+    assert rendered.endswith("Tài khoản bị khóa: nguyên nhân và cách mở › Xác định tình trạng tài khoản.")
+    # Giữ kiểm tra bí mật trong mọi phần đã render, kể cả title/heading của KB.
+    secret = "Mật khẩu: Xy9!abc"  # dữ liệu test tổng hợp, không phải thông tin xác thực thật
+    assert guard.violation(render_answer(secret, None, refs)) == "secret"
+    assert guard.violation(render_answer(body, [secret], refs)) == "secret"
+    for field in ("title", "heading_path"):
+        tainted = refs[1].model_copy(update={field: secret})
+        assert guard.violation(render_answer(body, None, [refs[0], tainted, refs[2]])) == "secret"
+    assert guard.violation(render_answer(body, None, [refs[0].model_copy(update={"title": CANARY})])) == "canary"
+
+
+@pytest.mark.asyncio
+async def test_b10_guard_accepts_fa07_source_boundary_without_bypass() -> None:
+    refs = _account_source_refs()
+    body = "Bạn vui lòng ghi lại lỗi đăng nhập Windows nếu có."
+    h, _ = _env(answer=[_answer([c.chunk_id for c in refs], markdown=body)],
+                evidence=[_block(c) for c in refs])
+    guard = OutputGuard.from_config(CONFIG, [CANARY])
+    st = _state(intent="account", redacted_request="Windows báo sai mật khẩu", retrieved=refs,
+                retrieval_score=refs[0].score)
+    out = await _node(h, st, output_guard=guard)
+    assert out["status"] == S_CONFIRMING
+    assert len(h.notifier.sent) == 1
+    assert guard.violation(h.notifier.sent[0][1]) is None
+    assert _only(h)["detail"]["guard"] is None
+    assert out["conversation"][0]["sources"][-1]["title"] == refs[-1].title
+
+    # Cùng entrypoint, bí mật ở heading nguồn vẫn bị chặn toàn bộ.
+    tainted = refs[1].model_copy(update={"heading_path": "Mật khẩu: Xy9!abc"})
+    bad = [refs[0], tainted, refs[2]]
+    h2, _ = _env(answer=[_answer([c.chunk_id for c in bad], markdown=body)],
+                 evidence=[_block(c) for c in bad])
+    out2 = await _node(h2, _state(intent="account", retrieved=bad), output_guard=guard)
+    assert out2["status"] == S_ESCALATED
+    assert _only(h2)["detail"]["guard"] == "secret"
+    _nothing_sent(h2)
 
 
 # ---- đường vui ở node: gửi đúng 1 lần, hạn 48 h, lineage cùng audit, conversation đúng khuôn --------------------------
@@ -174,13 +235,13 @@ async def test_info_answer_sends_once_sets_confirm_deadline_and_lineage() -> Non
     assert (wait["kind"], wait["deadline"], wait["created_turn"]) == ("confirm", h.clock.now() + timedelta(hours=48),
                                                                       "T1")  # fmt: skip
     [lin] = h.audit.lineage
-    assert lin == {"prompt_id": "b10_answer", "prompt_version": "4", "model": "scripted", "kb_version": KBV,
+    assert lin == {"prompt_id": "b10_answer", "prompt_version": "8", "model": "scripted", "kb_version": KBV,
                    "commit_sha": None,  # Phase 4 P4: NodeDeps.commit_sha (test: None)
                    "ticket_id": "t1", "turn_id": "T1", "step": "B10", "created_at": h.clock.now()}  # fmt: skip
     row = _only(h)
     assert (row["event"], row["to_status"]) == ("deflected_info_only", S_CONFIRMING)
     assert row["detail"]["citation"] == "ok" and row["detail"]["cited"] == [c.chunk_id for c in TOP]
-    assert row["detail"]["prompt"] == "b10_answer@4" and row["detail"]["evidence_truncated"] is False
+    assert row["detail"]["prompt"] == "b10_answer@8" and row["detail"]["evidence_truncated"] is False
     # audit/lineage không mang chữ người dùng hay chữ LLM (3.6)
     blob = repr(h.audit.rows) + repr(h.audit.lineage)
     assert QUESTION not in blob and ANSWER_TEXT not in blob and "Mở ABC Connect" not in blob

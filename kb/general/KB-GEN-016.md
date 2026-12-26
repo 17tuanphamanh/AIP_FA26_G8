@@ -1,10 +1,10 @@
 ---
 doc_id: KB-GEN-016
-version: 1
+version: 2
 request_type: general
 doc_type: faq
 owner: it_mgr01
-updated_at: 2026-11-13
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: "Trợ lý IT hỗ trợ được những việc gì"
@@ -16,10 +16,10 @@ tags: [general, trợ lý IT, phạm vi hỗ trợ, hỗ trợ những gì, làm
 
 Trợ lý IT trên ServiceDesk tự xử lý hoặc hướng dẫn các yêu cầu IT cấp 1 sau:
 
-- **VPN:** cấp hoặc gia hạn chứng chỉ VPN cho máy công ty của bạn, hướng dẫn cài đặt và xử lý lỗi kết nối VPN.
-- **Tài khoản và mật khẩu:** đặt lại mật khẩu, mở khóa tài khoản đăng nhập (AD) của chính bạn.
-- **Cài phần mềm:** cài phần mềm trong danh mục của công ty lên máy đã đăng ký của bạn. Phần mềm có phí bản quyền hoặc ngoài danh mục cần người duyệt.
-- **Quyền truy cập thư mục:** xem quyền hiện có, xin cấp hoặc gia hạn quyền vào thư mục dùng chung.
+- **VPN:** cấp hoặc gia hạn chứng chỉ VPN, hướng dẫn cài đặt và xử lý lỗi; tự xử lý khi đủ điều kiện về thiết bị của chính mình, đăng ký, giờ làm việc và trạng thái thử việc.
+- **Tài khoản và mật khẩu:** đặt lại mật khẩu, mở khóa tài khoản đăng nhập (AD) của chính bạn khi đủ điều kiện theo chính sách.
+- **Cài phần mềm:** chỉ tự cài phần mềm miễn phí trong danh mục, không bị cấm, không được đánh dấu phải duyệt, không cần quyền quản trị máy, trên máy đã đăng ký của chính bạn. Phần mềm bị cấm không được cài; các yêu cầu có phí, ngoài danh mục, cần quyền quản trị máy, được đánh dấu phải duyệt hoặc thiết bị chính mình chưa đăng ký cần người duyệt nếu không bị cấm.
+- **Quyền truy cập thư mục:** xem quyền hiện có của chính mình, xin cấp mới hoặc gia hạn quyền vào thư mục dùng chung. Cấp mới không tự thực hiện; gia hạn chỉ tự xử lý khi đủ tất cả điều kiện theo chính sách.
 - **Hướng dẫn sự cố IT thường gặp:** máy in, Wi-Fi, Outlook và các quy định IT có trong tài liệu hướng dẫn.
 
 Việc nào theo quy định cần người duyệt (ví dụ quyền vào dữ liệu nhạy cảm, tài khoản dịch vụ) thì trợ lý tạo phiếu duyệt và báo kết quả cho bạn ngay trong khung chat.

@@ -25,7 +25,7 @@ function toSources(v: unknown): Source[] {
 }
 
 // Backend tự nối danh sách nguồn vào cuối câu trả lời (backend/app/domain/answer.py render_answer: "\n\n" + "Nguồn:"
-// + mỗi dòng "- {title} › {heading_path}", bỏ trùng theo chuỗi, giữ thứ tự) — trùng với ô nguồn của UI (12b Q-fe-19).
+// + mỗi dòng "- {title} › {heading_path}." (bản cũ không có dấu chấm), bỏ trùng theo chuỗi và giữ thứ tự).
 export const SOURCES_HEADER = "Nguồn:";
 export const PATH_SEP = " › ";
 
@@ -34,9 +34,13 @@ export const PATH_SEP = " › ";
 export function stripSourcesBlock(text: string, sources: readonly Source[]): string {
   if (sources.length === 0) return text;
   const lines = [...new Set(sources.map((s) => `${s.title}${PATH_SEP}${s.heading_path}`))].map((line) => `- ${line}`);
-  const block = `${SOURCES_HEADER}\n${lines.join("\n")}`;
-  if (text === block) return "";
-  return text.endsWith(`\n\n${block}`) ? text.slice(0, -(block.length + 2)) : text;
+  // Khớp nguyên văn cả hai định dạng để tin mới và lịch sử đều không lặp nguồn.
+  for (const sourceLines of [lines.map((line) => `${line}.`), lines]) {
+    const block = `${SOURCES_HEADER}\n${sourceLines.join("\n")}`;
+    if (text === block) return "";
+    if (text.endsWith(`\n\n${block}`)) return text.slice(0, -(block.length + 2));
+  }
+  return text;
 }
 
 // Tin từ chối của người duyệt là MẪU CỐ ĐỊNH, không LLM (backend/app/domain/messages.py `rejection_text`):

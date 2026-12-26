@@ -1,10 +1,10 @@
 ---
 doc_id: KB-ACC-004
-version: 2
+version: 3
 request_type: account
 doc_type: faq
 owner: it_mgr01
-updated_at: 2026-11-09
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: "Đổi mật khẩu email khác đổi mật khẩu Windows"
@@ -18,7 +18,7 @@ Khi người dùng gặp vấn đề về mật khẩu, trước tiên cần xá
 
 Người dùng nên nêu rõ vấn đề xảy ra khi đăng nhập email, Windows hay một hệ thống khác. Mật khẩu đăng nhập Windows là mật khẩu tài khoản AD của công ty. Chỉ mô tả rằng mật khẩu không sử dụng được là chưa đủ để xác định cách xử lý phù hợp.
 
-Không nên mặc định rằng việc thay đổi mật khẩu ở một hệ thống sẽ tự động giải quyết vấn đề đăng nhập ở hệ thống khác.
+Không nên mặc định việc thay đổi thông tin đăng nhập email sẽ giải quyết lỗi đăng nhập Windows (tài khoản AD), hoặc ngược lại. Khi chỉ Windows báo lỗi còn email vẫn sử dụng được, tập trung mô tả lỗi của hệ thống Windows/AD. Việc lỗi xuất hiện sau khi thay đổi thông tin đăng nhập không đủ căn cứ kết luận nguyên nhân.
 
 ## Không sử dụng nhầm hướng dẫn
 

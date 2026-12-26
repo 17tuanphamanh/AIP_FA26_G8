@@ -226,11 +226,11 @@ def test_prompt_hash_is_sha256_of_file(registry: PromptRegistry, tmp_path: Path)
 
     prompt = registry.get("b10_answer")
     assert prompt.sha256 == hashlib.sha256((PROMPTS / "b10_answer.yaml").read_bytes()).hexdigest()
-    assert prompt.version == "4"  # Q13a (D-78): v4 — thêm previous_answer (v3 Q2 M2: tối đa 3 bước)
+    assert prompt.version == "8"  # 26/12: giữ cảnh báo/điều kiện, không đổi hợp đồng v4
 
 
 @pytest.mark.parametrize(("pid", "version", "role", "schema", "allowed"), [
-    ("b10_answer", "4", "strong", "AnswerOut", ("question", "evidence", "previous_answer")),  # Q13a (D-78): v4 thêm previous_answer
+    ("b10_answer", "8", "strong", "AnswerOut", ("question", "evidence", "previous_answer")),  # ứng viên v8, giữ previous_answer
     ("b10_need_type", "2", "fast", "NeedTypeOut", ("text", "evidence_titles")),
     ("b03_classify", "6", "fast", "ClassifyOut", ("redacted_request", "label_hint")),  # M3: v5 bỏ recent_messages; Q1+Q12: v6
 ])  # fmt: skip

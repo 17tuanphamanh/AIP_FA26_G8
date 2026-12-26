@@ -1,10 +1,10 @@
 ---
 doc_id: KB-GEN-015
-version: 1
+version: 2
 request_type: general
 doc_type: troubleshooting
 owner: l1_lead
-updated_at: 2026-11-09
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: "Laptop không lên nguồn hoặc không sạc được pin"
@@ -41,10 +41,9 @@ Pin laptop bị phồng là tình trạng **nguy hiểm**, có thể gây cháy.
 
 Khi thấy các dấu hiệu này:
 
-1. Lưu tài liệu nếu có thể, tắt máy và rút sạc ngay.
-2. Đặt laptop trên bề mặt cứng, không cháy, tránh xa giấy tờ và vật dễ cháy.
-3. Không tiếp tục sạc, không ấn vào chỗ phồng, không tự tháo pin.
-4. Báo ngay bộ phận IT (máy lẻ 1234).
+1. Lưu tài liệu nếu có thể, tắt máy và rút sạc ngay; không tiếp tục sạc hoặc sử dụng.
+2. Đặt laptop trên bề mặt cứng, không cháy, tránh xa giấy tờ và vật dễ cháy; không ấn vào chỗ phồng, không tự tháo pin.
+3. Báo ngay bộ phận IT (máy lẻ 1234).
 
 ## Khi nào cần liên hệ bộ phận IT về nguồn và pin
 

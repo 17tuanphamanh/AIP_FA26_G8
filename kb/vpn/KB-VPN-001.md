@@ -1,10 +1,10 @@
 ---
 doc_id: KB-VPN-001
-version: 1
+version: 2
 request_type: vpn
 doc_type: faq
 owner: it_mgr01
-updated_at: 2026-09-27
+updated_at: 2026-12-26
 sensitivity: public
 enabled: true
 title: Tổng quan dịch vụ VPN của Công ty ABC
@@ -37,7 +37,7 @@ Kiểm tra phiên bản: mở ABC Connect, chọn "Giới thiệu". Nếu phiên
 
 Mỗi thiết bị đã đăng ký có một chứng chỉ VPN riêng. Chứng chỉ có hiệu lực 365 ngày kể từ ngày cấp. Bạn có thể yêu cầu gia hạn từ trước 30 ngày khi chứng chỉ hết hạn; chứng chỉ đã hết hạn thì cần cấp lại. Khi chứng chỉ hết hạn, ABC Connect báo "Chứng chỉ không hợp lệ" và không kết nối được.
 
-Yêu cầu gia hạn hoặc cấp lại chứng chỉ gửi qua trợ lý IT trong cổng hỗ trợ. Yêu cầu cho thiết bị đã đăng ký của chính bạn trong giờ hành chính (08:00–18:00, thứ Hai đến thứ Sáu) thường được xử lý tự động.
+Yêu cầu gia hạn hoặc cấp lại chứng chỉ gửi qua trợ lý IT trong cổng hỗ trợ. Gia hạn chỉ trong 30 ngày trước khi hết hạn; chứng chỉ đã hết hạn cần cấp lại. Yêu cầu cho thiết bị đã đăng ký của chính bạn, đã qua thử việc và trong giờ hành chính (08:00–18:00, thứ Hai đến thứ Sáu) thường được xử lý tự động nếu hệ thống xác nhận đủ điều kiện. Thiết bị chưa đăng ký, gửi ngoài giờ hoặc nhân viên đang thử việc cần người duyệt; không tự xử lý cho thiết bị người khác.
 
 ## Khi nào liên hệ bộ phận IT
 

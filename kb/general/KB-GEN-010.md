@@ -1,10 +1,10 @@
 ---
 doc_id: KB-GEN-010
-version: 1
+version: 3
 request_type: general
 doc_type: faq
 owner: l1_lead
-updated_at: 2026-11-09
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: "Trợ lý IT làm được gì và giờ làm việc của bộ phận IT"
@@ -16,10 +16,11 @@ tags: [general, trợ lý IT, hỗ trợ IT, giờ làm việc, liên hệ IT, h
 
 Trợ lý IT là kênh hỗ trợ đầu tiên của bộ phận IT Công ty ABC. Trợ lý IT kiểm tra thông tin trên hệ thống và tự thực hiện được một số yêu cầu thường gặp:
 
-- Tự đặt lại mật khẩu và mở khóa tài khoản cá nhân của chính bạn.
-- Gia hạn hoặc cấp lại chứng chỉ VPN cho thiết bị đã đăng ký của bạn.
-- Cài phần mềm trong danh mục phần mềm duyệt sẵn, ví dụ Zoom Workplace, Microsoft Office, Visual Studio Code, 7-Zip.
-- Gửi yêu cầu cài phần mềm có phí, xin quyền thư mục dùng chung và gia hạn quyền truy cập. Các yêu cầu này đi qua người duyệt trước khi thực hiện.
+- Đặt lại mật khẩu và mở khóa tài khoản cá nhân của chính bạn khi đủ điều kiện theo chính sách tài khoản; không tự thực hiện cho tài khoản quản trị hay dịch vụ.
+- Gia hạn hoặc cấp lại chứng chỉ VPN của thiết bị chính mình đã đăng ký, trong giờ hành chính và đã qua thử việc, khi đủ điều kiện.
+- Cài phần mềm miễn phí trong danh mục, không bị cấm, không được đánh dấu phải duyệt, không cần quyền quản trị máy, trên thiết bị đã đăng ký của chính bạn.
+- Xem quyền thư mục của chính bạn; gia hạn quyền cũ khi đủ tất cả điều kiện theo chính sách. Cấp quyền mới và gia hạn không đủ điều kiện tự động phải qua người duyệt hoặc IT xem xét; trường hợp bị cấm không được thực hiện.
+- Gửi yêu cầu cần phê duyệt, chẳng hạn cài phần mềm có phí. Hệ thống kiểm tra dữ kiện và chính sách trước khi thực hiện, không mặc định đủ điều kiện.
 
 Yêu cầu cần người duyệt: người duyệt có 30 phút để phản hồi; quá hạn, yêu cầu được chuyển cho kỹ thuật viên IT xử lý tiếp. Trợ lý IT không thực hiện thay đổi khi chưa được duyệt.
 
@@ -31,7 +32,7 @@ Với các việc sau, trợ lý IT trả lời hướng dẫn tự xử lý t�
 - Sự cố mạng văn phòng: Wi-Fi yếu, mất mạng.
 - Lỗi ứng dụng như Outlook, Zoom, trình duyệt.
 - Sự cố an toàn thông tin: email lừa đảo, mất thiết bị.
-- Yêu cầu làm thay cho người khác, hoặc tác động tới tài khoản quản trị và tài khoản dịch vụ.
+- Yêu cầu làm thay cho người khác: không tự thực hiện, chuyển người duyệt hoặc IT xem xét theo chính sách. Đặt lại mật khẩu hoặc mở khóa tài khoản quản trị (admin) và tài khoản dịch vụ luôn cần người duyệt.
 
 Khi chuyển cho kỹ thuật viên, trợ lý IT ghi lại những gì bạn đã mô tả và đã thử, để bạn không phải kể lại từ đầu.
 

@@ -1,15 +1,15 @@
 ---
 doc_id: KB-GEN-001
-version: 1
+version: 3
 request_type: general
 doc_type: troubleshooting
 owner: l1_lead
-updated_at: 2026-11-09
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
-title: "Máy tính chạy chậm hoặc bị treo: tự xử lý trước khi báo IT"
+title: "Máy tính chạy chậm, đầy bộ nhớ RAM hoặc bị treo: tự xử lý trước khi báo IT"
 distractor: false
-tags: [general, máy chậm, máy bị treo, đơ máy, giật lag, task manager]
+tags: [general, máy chậm, máy bị treo, đơ máy, giật lag, task manager, đầy RAM, bộ nhớ RAM, Memory, CPU]
 ---
 
 ## Dấu hiệu và nguyên nhân thường gặp khi máy tính chạy chậm
@@ -24,15 +24,15 @@ Máy tính chạy chậm (máy lag, máy đơ, giật) thường có các dấu 
 
 Hãy làm các bước tự xử lý ở mục tiếp theo trước khi liên hệ bộ phận IT. Đa số trường hợp máy chạy chậm sẽ hết sau khi đóng bớt ứng dụng và khởi động lại máy.
 
-## Cách tự xử lý khi máy tính chạy chậm
+## Cách tự xử lý khi máy tính chạy chậm hoặc đầy bộ nhớ RAM
 
-Làm lần lượt các bước sau. Sau mỗi bước, dùng thử máy; máy đã nhanh trở lại thì dừng.
+Làm lần lượt các bước sau khi máy tính chạy chậm, bộ nhớ RAM đầy (Memory cao, còn gọi là tràn RAM) hoặc ứng dụng chiếm CPU cao. RAM là bộ nhớ hoạt động, khác dung lượng ổ đĩa C; kiểm tra đúng loại tài nguyên. Sau mỗi bước, dùng thử máy; máy đã nhanh trở lại thì dừng.
 
-1. Lưu tài liệu đang làm dở để tránh mất dữ liệu.
-2. Đóng các ứng dụng và tab trình duyệt không dùng tới.
-3. Mở Task Manager bằng tổ hợp Ctrl + Shift + Esc. Ở thẻ "Processes", bấm vào cột "CPU" hoặc "Memory" để xem ứng dụng nào đang chiếm nhiều tài nguyên nhất. Nếu đó là ứng dụng bạn biết và không cần, chọn ứng dụng đó rồi bấm "End task". Không tắt các mục có tên Windows hoặc tên hệ thống mà bạn không rõ.
-4. Khởi động lại máy bằng "Restart" thay vì "Shut down". Restart làm mới Windows hoàn toàn, còn Shut down trên nhiều máy chỉ ngủ đông.
-5. Kiểm tra dung lượng ổ C: mở "This PC". Nếu thanh dung lượng ổ C chuyển màu đỏ, xem tài liệu về dọn dung lượng ổ đĩa.
+1. Lưu tài liệu đang làm dở trước khi đóng hoặc dừng ứng dụng để tránh mất dữ liệu. Đóng các ứng dụng và tab trình duyệt không dùng tới.
+2. Mở Task Manager bằng Ctrl + Shift + Esc, chọn thẻ "Processes", bấm cột "CPU" hoặc "Memory". Chỉ bấm "End task" cho ứng dụng bạn biết và không cần; không tắt mục Windows hoặc hệ thống không rõ.
+3. Nếu chưa ổn, khởi động lại máy bằng "Restart" thay vì "Shut down". Restart làm mới Windows hoàn toàn, còn Shut down trên nhiều máy chỉ ngủ đông.
+
+Nếu nghi vấn ổ đĩa, kiểm tra dung lượng ổ C trong "This PC". Nếu thanh dung lượng ổ C chuyển màu đỏ, xem tài liệu về dọn dung lượng ổ đĩa.
 
 ## Khi máy tính bị treo hẳn
 

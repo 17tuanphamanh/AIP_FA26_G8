@@ -57,12 +57,12 @@ def test_cap_steps(steps: list[str] | None, kept: list[str], truncated: bool) ->
 def test_render_closing_after_steps_before_sources() -> None:
     body = render_answer("Bạn làm như sau.", ["Mở ABC Connect", "Chọn SSTP"], [REF])
     assert body == (
-        f"Bạn làm như sau.\n\n1. Mở ABC Connect\n2. Chọn SSTP\n\n{CLOSING}\n\nNguồn:\n- Lỗi 809 › Mục 2"
+        f"Bạn làm như sau.\n\n1. Mở ABC Connect\n2. Chọn SSTP\n\n{CLOSING}\n\nNguồn:\n- Lỗi 809 › Mục 2."
     )
 
 
 def test_render_no_steps_no_closing() -> None:
-    assert render_answer("VPN dùng cổng 443.", None, [REF]) == "VPN dùng cổng 443.\n\nNguồn:\n- Lỗi 809 › Mục 2"
+    assert render_answer("VPN dùng cổng 443.", None, [REF]) == "VPN dùng cổng 443.\n\nNguồn:\n- Lỗi 809 › Mục 2."
 
 
 # ---- node: LLM trả 6 bước → gửi 3 bước + câu kết, audit steps_truncated -----------------------------------------------
@@ -143,14 +143,14 @@ async def test_three_steps_not_truncated() -> None:
 # ---- b10_answer v3 ---------------------------------------------------------------------------------------------------------
 
 
-def test_b10_answer_prompt_v3_short_steps_and_voice() -> None:
+def test_b10_answer_prompt_v8_short_safe_steps_and_voice() -> None:
     prompt = {p.id: p for p in load_prompts(CONFIG / "prompts")}["b10_answer"]
-    assert prompt.spec.version == 4  # Q13a (D-78): v4 giữ nguyên các quy tắc v3, thêm previous_answer
+    assert prompt.spec.version == 8  # candidate đo thật: không sửa prompt chỉ để test khớp chuỗi cũ
     system = prompt.spec.system
-    assert "TỐI ĐA 3 bước" in system and "cao nhất" in system
-    assert '"mình"' in system and '"bạn"' in system
-    for banned in ("chúng tôi", "anh/chị", "quý khách"):
-        assert banned in system  # nêu đích danh để cấm
+    assert "tối đa 3 steps" in system and "không bỏ điều kiện" in system
+    assert 'xưng "mình", gọi "bạn"' in system
+    assert "lưu dữ liệu trước thao tác" in system and "không tắt Windows" in system
+    assert "chỉ đề xuất bước tiếp theo" in system and "không lặp bước" in system
     assert "tối đa 8 bước" not in system
     raw = (CONFIG / "prompts" / "b10_answer.yaml").read_text(encoding="utf-8")
     assert raw.index("# v3") < raw.index("# v4") < raw.index("id: b10_answer")  # lý do tăng version ghi đầu file

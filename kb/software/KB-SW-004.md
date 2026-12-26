@@ -1,10 +1,10 @@
 ---
 doc_id: KB-SW-004
-version: 1
+version: 2
 request_type: software
 doc_type: howto
 owner: it_mgr01
-updated_at: 2026-10-04
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: "Cập nhật phiên bản phần mềm đã cài"
@@ -26,7 +26,11 @@ Không sử dụng tên của một phần mềm khác để thay cho phần m�
 
 Adobe Acrobat Pro, AutoCAD và Microsoft Project là các phần mềm cần phê duyệt khi cài và thuộc nhóm phần mềm có phí.
 
-7-Zip, Microsoft Office, Visual Studio Code và Zoom Workplace thuộc nhóm phần mềm miễn phí. Với yêu cầu cài mới, việc cài không cần phê duyệt chỉ khi phần mềm có trong danh mục được phép, cài trên máy của chính người dùng và không cần quyền quản trị máy để cài đặt.
+7-Zip, Microsoft Office, Visual Studio Code và Zoom Workplace là phần mềm miễn phí trong danh mục.
+
+Chỉ tự cài khi đồng thời đủ các điều kiện: phần mềm có trong danh mục, miễn phí, không bị cấm, không được đánh dấu cần phê duyệt; cài trên máy đã đăng ký của chính người dùng và không cần quyền quản trị máy.
+
+Phần mềm bị cấm không được cài, kể cả khi có trong danh mục. Phần mềm ngoài danh mục, có phí, cần quyền quản trị máy, được danh mục đánh dấu phải duyệt, hoặc yêu cầu cài trên thiết bị chưa đăng ký của chính người dùng cần người duyệt nếu không bị cấm. Trường hợp khác không đủ điều kiện tự cài cần được người duyệt hoặc IT xem xét, không tự thực hiện.
 
 Khi xử lý yêu cầu cập nhật, người dùng cần xác định đúng phần mềm trước khi tiếp tục.
 

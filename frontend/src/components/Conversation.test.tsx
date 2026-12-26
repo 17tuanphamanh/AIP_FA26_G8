@@ -23,6 +23,26 @@ describe("t27: cắt khối Nguồn: lặp", () => {
     expect(stripSourcesBlock(block, [vpn])).toBe("");
   });
 
+  it("khối nguồn mới có dấu chấm phân cách → cắt chính xác, tin cũ vẫn đọc được", () => {
+    const acc = { chunk_id: "KB-ACC-001#v4#2", title: "Tự đặt lại mật khẩu tài khoản cá nhân", heading_path: "Sau khi đặt lại mật khẩu" };
+    const other = { chunk_id: "KB-ACC-002#v3#0", title: "Tài khoản bị khóa: nguyên nhân và cách mở", heading_path: "Xác định tình trạng tài khoản" };
+    const first = `- ${acc.title} › ${acc.heading_path}`;
+    const second = `- ${other.title} › ${other.heading_path}`;
+    const modern = `Nguồn:\n${first}.\n${second}.`;
+    const historical = `Nguồn:\n${first}\n${second}`;
+    for (const suffix of [modern, historical]) {
+      expect(stripSourcesBlock(`Thông tin.\n\n${suffix}`, [acc, other])).toBe("Thông tin.");
+      expect(stripSourcesBlock(suffix, [acc, other])).toBe("");
+    }
+    const malformed = `Thông tin.\n\nNguồn:\n${first}.\n${second}`;
+    expect(stripSourcesBlock(malformed, [acc, other])).toBe(malformed);
+    const msgs = normalizeConversation([{ role: "assistant", kind: "answer", text: `Thông tin.\n\n${modern}`, sources: [acc, other] }]);
+    const { container } = render(<Conversation messages={msgs} />);
+    const answer = container.querySelector('[data-kind="answer"]');
+    expect(answer?.textContent).not.toContain("Nguồn:");
+    expect(answer?.querySelectorAll('[data-testid="source"]')).toHaveLength(2);
+  });
+
   it.each([
     ["dấu phân cách khác", `VPN dùng IKEv2.\n\nNguồn:\n- Tổng quan dịch vụ VPN > Địa chỉ máy chủ và cổng kết nối`],
     ["tiêu đề lệch một ký tự", `VPN dùng IKEv2.\n\nNguồn:\n- Tổng quan dịch vụ VPn › Địa chỉ máy chủ và cổng kết nối`],

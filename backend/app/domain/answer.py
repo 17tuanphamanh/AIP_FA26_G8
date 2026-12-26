@@ -57,5 +57,7 @@ def render_answer(
         parts.append(ANSWER_CLOSING)
     sources = list(dict.fromkeys(f"{c.title}{PATH_SEP}{c.heading_path}" for c in cited))
     if sources:
-        parts.append(SOURCES_HEADER + "\n" + "\n".join(f"- {s}" for s in sources))
+        # Kết thúc từng mục nguồn bằng dấu câu để luật mật khẩu không khớp xuyên sang tiêu đề tiếp theo.
+        # Vẫn hậu kiểm toàn bộ body (kể cả nguồn), không miễn kiểm bất kỳ phần nào.
+        parts.append(SOURCES_HEADER + "\n" + "\n".join(f"- {s}." for s in sources))
     return "\n\n".join(parts)

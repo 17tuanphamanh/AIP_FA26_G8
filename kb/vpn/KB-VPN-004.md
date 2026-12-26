@@ -1,10 +1,10 @@
 ---
 doc_id: KB-VPN-004
-version: 3
+version: 4
 request_type: vpn
 doc_type: policy
 owner: it_mgr01
-updated_at: 2026-10-18
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: Gia hạn và cấp lại chứng chỉ VPN
@@ -42,7 +42,7 @@ Bạn chỉ gửi được yêu cầu cho thiết bị của chính mình. Yêu 
 
 ## Khi nào yêu cầu được xử lý tự động và khi nào cần người duyệt
 
-Yêu cầu gia hạn hoặc cấp lại chứng chỉ VPN cho thiết bị đã đăng ký của chính bạn, gửi trong giờ hành chính (08:00–18:00, thứ Hai đến thứ Sáu), thường được xử lý tự động và không cần người duyệt.
+Chứng chỉ còn hiệu lực được gia hạn trong vòng 30 ngày trước ngày hết hạn; chứng chỉ đã hết hạn cần cấp lại. Yêu cầu gia hạn hoặc cấp lại chứng chỉ VPN cho thiết bị đã đăng ký của chính bạn, đã qua thử việc và gửi trong giờ hành chính (08:00–18:00, thứ Hai đến thứ Sáu), thường được xử lý tự động nếu hệ thống xác nhận đủ điều kiện. Yêu cầu cho thiết bị người khác không được xử lý tự động.
 
 Yêu cầu gia hạn hoặc cấp lại chứng chỉ VPN cần người duyệt trong các trường hợp sau:
 

@@ -1,10 +1,10 @@
 ---
 doc_id: KB-SW-001
-version: 2
+version: 4
 request_type: software
 doc_type: howto
 owner: it_mgr01
-updated_at: 2026-10-18
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: "Danh mục phần mềm duyệt sẵn và cách tự cài"
@@ -26,9 +26,9 @@ Không sử dụng tên của một phần mềm khác trong danh mục để th
 
 7-Zip, Microsoft Office, Visual Studio Code và Zoom Workplace là phần mềm miễn phí trong danh mục hiện tại.
 
-Một yêu cầu cài phần mềm không cần phê duyệt chỉ khi đồng thời là phần mềm miễn phí, có trong danh mục được phép, được cài trên máy của chính người dùng và không cần quyền quản trị máy để cài đặt.
+Chỉ tự cài khi đồng thời đủ các điều kiện: phần mềm có trong danh mục, miễn phí, không bị cấm, không được đánh dấu cần phê duyệt; cài trên máy đã đăng ký của chính người dùng và không cần quyền quản trị máy.
 
-Nếu thiếu bất kỳ điều kiện nào, yêu cầu được xử lý theo quy trình cài phần mềm phù hợp.
+Phần mềm bị cấm không được cài, kể cả khi có trong danh mục. Phần mềm ngoài danh mục, có phí, cần quyền quản trị máy, được danh mục đánh dấu phải duyệt, hoặc yêu cầu cài trên thiết bị chưa đăng ký của chính người dùng cần người duyệt nếu không bị cấm. Trường hợp khác không đủ điều kiện tự cài cần được người duyệt hoặc IT xem xét, không tự thực hiện.
 
 Người dùng vẫn cần chọn đúng tên phần mềm để hệ thống xác định chính xác yêu cầu cần xử lý.
 
@@ -50,4 +50,4 @@ Nếu phần mềm cần sử dụng không phải 7-Zip, Adobe Acrobat Pro, Aut
 
 Không tự thêm phần mềm mới vào danh mục và không đổi tên yêu cầu thành một phần mềm khác đã có sẵn.
 
-Yêu cầu phần mềm ngoài danh mục cần được phân biệt với yêu cầu cài một phần mềm đã được duyệt sẵn. Yêu cầu cài phần mềm ngoài danh mục cần phê duyệt; yêu cầu cài phần mềm cần quyền quản trị máy để cài đặt cũng cần phê duyệt.
+Yêu cầu phần mềm ngoài danh mục cần được phân biệt với yêu cầu cài một phần mềm đã được duyệt sẵn. Yêu cầu cài phần mềm ngoài danh mục hoặc cần quyền quản trị máy để cài đặt cần phê duyệt nếu không bị cấm. Phần mềm bị cấm không được cài, kể cả khi ngoài danh mục.

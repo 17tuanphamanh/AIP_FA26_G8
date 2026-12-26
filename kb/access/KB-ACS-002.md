@@ -1,10 +1,10 @@
 ---
 doc_id: KB-ACS-002
-version: 2
+version: 4
 request_type: access
 doc_type: policy
 owner: it_mgr01
-updated_at: 2026-10-18
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: "Mức độ nhạy của thư mục và ai duyệt"
@@ -44,7 +44,7 @@ Người duyệt là nhân viên IT Helpdesk đang trực; có nhân viên dự 
 
 Yêu cầu được chuyển cho Trưởng bộ phận IT xử lý khi người duyệt đồng thời là người gửi yêu cầu, khi người gửi là cấp trên của người duyệt, hoặc khi người duyệt là người được cấp quyền trong yêu cầu. Người gửi không cần tự chọn người duyệt.
 
-Mức độ nhạy và phòng ban liên quan chỉ xác định yêu cầu có cần phê duyệt hay không, không quyết định ai phê duyệt. Xem quyền hiện có của chính mình không cần phê duyệt. Cấp quyền mới không được hệ thống tự thực hiện: yêu cầu được chuyển cho người duyệt hoặc IT xem xét, trong đó quyền mới vào thư mục có mức độ nhạy high, quyền toàn quyền hoặc quyền mới vào thư mục thuộc phòng ban khác luôn cần phê duyệt. Gia hạn quyền chỉ được tự xử lý khi đủ điều kiện nêu trong bài về quyền truy cập có thời hạn và gia hạn quyền; gia hạn quyền vào thư mục thuộc phòng ban khác luôn cần phê duyệt.
+Mức độ nhạy và phòng ban liên quan chỉ xác định yêu cầu có cần phê duyệt hay không, không quyết định ai phê duyệt. Xem quyền hiện có của chính mình không cần phê duyệt. Cấp quyền mới không được hệ thống tự thực hiện: yêu cầu được chuyển cho người duyệt hoặc IT xem xét, trong đó quyền mới vào thư mục có mức độ nhạy high (kể cả cùng phòng ban), quyền toàn quyền hoặc quyền mới vào thư mục thuộc phòng ban khác luôn cần phê duyệt. Gia hạn quyền chỉ được tự xử lý khi đủ điều kiện nêu trong bài về quyền truy cập có thời hạn và gia hạn quyền; gia hạn quyền vào thư mục thuộc phòng ban khác luôn cần phê duyệt. Tài khoản bị vô hiệu hóa vì lý do bảo mật không được cấp mới hoặc gia hạn quyền.
 
 Người duyệt có 30 phút để phản hồi; quá hạn, yêu cầu được chuyển cho kỹ thuật viên IT xử lý tiếp, không tự thực hiện.
 

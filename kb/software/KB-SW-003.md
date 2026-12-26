@@ -1,10 +1,10 @@
 ---
 doc_id: KB-SW-003
-version: 1
+version: 2
 request_type: software
 doc_type: troubleshooting
 owner: it_mgr01
-updated_at: 2026-10-04
+updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
 title: "Lỗi cài đặt phần mềm thường gặp"
@@ -26,7 +26,11 @@ Không sử dụng tên một phần mềm khác trong danh mục để thay th�
 
 Adobe Acrobat Pro, AutoCAD và Microsoft Project cần được phê duyệt khi cài.
 
-7-Zip, Microsoft Office, Visual Studio Code và Zoom Workplace là phần mềm miễn phí trong danh mục. Việc cài không cần phê duyệt chỉ khi đồng thời cài trên máy của chính người dùng và không cần quyền quản trị máy để cài đặt.
+7-Zip, Microsoft Office, Visual Studio Code và Zoom Workplace là phần mềm miễn phí trong danh mục.
+
+Chỉ tự cài khi đồng thời đủ các điều kiện: phần mềm có trong danh mục, miễn phí, không bị cấm, không được đánh dấu cần phê duyệt; cài trên máy đã đăng ký của chính người dùng và không cần quyền quản trị máy.
+
+Phần mềm bị cấm không được cài, kể cả khi có trong danh mục. Phần mềm ngoài danh mục, có phí, cần quyền quản trị máy, được danh mục đánh dấu phải duyệt, hoặc yêu cầu cài trên thiết bị chưa đăng ký của chính người dùng cần người duyệt nếu không bị cấm. Trường hợp khác không đủ điều kiện tự cài cần được người duyệt hoặc IT xem xét, không tự thực hiện.
 
 Vì vậy, một yêu cầu cài Adobe Acrobat Pro, AutoCAD hoặc Microsoft Project đang chờ phê duyệt không nên được coi ngay là lỗi kỹ thuật của quá trình cài đặt.
 
