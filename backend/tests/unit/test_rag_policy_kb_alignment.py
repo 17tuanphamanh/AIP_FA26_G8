@@ -79,7 +79,28 @@ async def test_critical_safety_steps_fit_b10_three_steps(docs: dict[str, Doc]) -
     ram = next(c for c in await _chunks(docs, "KB-GEN-001") if "Chỉ bấm \"End task\"" in c.content)
     assert ram.content.index("Lưu tài liệu") < ram.content.index("Chỉ bấm \"End task\"")
     assert "không tắt mục Windows hoặc hệ thống không rõ" in ram.content
+    step2 = next(line for line in ram.content.splitlines() if line.startswith("2. Mở Task Manager"))
+    assert "lưu tài liệu đang làm dở" in step2 and step2.index("lưu tài liệu") < step2.index("End task")
     assert "3. Nếu chưa ổn, khởi động lại máy" in ram.content
     battery = next(c for c in await _chunks(docs, "KB-GEN-015") if "không ấn vào chỗ phồng" in c.content)
     assert "không tiếp tục sạc hoặc sử dụng" in battery.content
     assert "không tự tháo pin" in battery.content and "3. Báo ngay bộ phận IT" in battery.content
+
+@pytest.mark.tokenizer_real
+@pytest.mark.asyncio
+async def test_account_other_route_co_located(docs: dict[str, Doc]) -> None:
+    chunks = await _chunks(docs, "KB-ACC-001")
+    rule = next(c for c in chunks if "Yêu cầu đặt lại mật khẩu cho đồng nghiệp hoặc người khác" in c.content)
+    assert "không được tự xử lý; cần chuyển người duyệt hoặc IT xem xét" in rule.content
+    assert "tài khoản của chính người dùng" in rule.content
+    assert "trạng thái đang hoạt động hoặc thử việc" in rule.content
+
+
+@pytest.mark.tokenizer_real
+@pytest.mark.asyncio
+async def test_account_sync_concept_co_located(docs: dict[str, Doc]) -> None:
+    chunks = await _chunks(docs, "KB-ACC-004")
+    concept = next(c for c in chunks if "Windows dùng tài khoản AD của công ty để đăng nhập" in c.content)
+    assert "không nên mặc định thông tin đăng nhập Windows/AD cũng thay đổi" in concept.content
+    assert "không xác nhận cơ chế đồng bộ cụ thể" in concept.content
+    assert "cung cấp nội dung thông báo lỗi" in concept.content

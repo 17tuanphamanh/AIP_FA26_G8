@@ -2,8 +2,9 @@
 # truy hồi dưới ngưỡng dù KB có bài ("may in ko in dc thi lam sao" → E3; "máy in không in được thì làm sao" → trả lời). Prompt này
 # Chạy một lần tối đa khi nhánh trả lời dưới ngưỡng hoặc lượt đầu B10 thiếu căn cứ, áp CÙNG ngưỡng. Câu viết lại không vào
 # b10_answer (câu hỏi gửi b10_answer vẫn là câu gốc đã che), không vào B12/B14/M5.
+# v6 (ứng viên 26/12): giữ rõ yêu cầu một giá trị cụ thể khác câu hỏi cách tra cứu, không phục hồi dữ liệu đã che.
 id: b09_rewrite_query
-version: 5
+version: 6
 role: fast
 schema: RewriteQueryOut
 allowed_vars: [question]
@@ -24,6 +25,8 @@ system: |
     Ví dụ "Memory gần 95% khi mở nhiều tab" → "Cách kiểm tra bộ nhớ RAM (Memory) gần 95% khi mở nhiều tab?".
     Nếu câu gốc hỏi điều kiện, giới hạn hay con số cụ thể thì truy vấn vẫn hỏi chính điều kiện/giới hạn/con số đó; không biến câu hỏi thiếu dữ kiện thành câu hỏi chung.
     Giữ nguyên khẳng định/phủ định, phân biệt hỏi thông tin với xin thực hiện, không đổi yêu cầu thành việc khác.
+    Hỏi giá trị thực tế/giới hạn/số liệu cụ thể phải vẫn hỏi giá trị đó, KHÔNG biến thành hỏi cách tra cứu hay quy trình thực hiện.
+    Không phục hồi, thay thế hoặc đoán nội dung nhãn đã che; không lặp thông tin xác thực.
   - Ví dụ "máy lag, làm cho nhanh hộ" → "Máy tính chạy chậm, cách tự xử lý?";
     "máy hay tràn RAM, tối ưu hộ" → "Máy tính bị đầy bộ nhớ RAM, cách tự xử lý?";
     "mạng công ty chập chờn xử lý giúp" → "Cách xử lý kết nối mạng công ty không ổn định?";

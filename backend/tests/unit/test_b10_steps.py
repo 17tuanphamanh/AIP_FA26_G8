@@ -143,13 +143,15 @@ async def test_three_steps_not_truncated() -> None:
 # ---- b10_answer v3 ---------------------------------------------------------------------------------------------------------
 
 
-def test_b10_answer_prompt_v8_short_safe_steps_and_voice() -> None:
+def test_b10_answer_prompt_v9_short_safe_steps_and_voice() -> None:
     prompt = {p.id: p for p in load_prompts(CONFIG / "prompts")}["b10_answer"]
-    assert prompt.spec.version == 8  # candidate đo thật: không sửa prompt chỉ để test khớp chuỗi cũ
+    assert prompt.spec.version == 9  # ứng viên mới, kiểm hợp đồng phiên bản và nội dung
     system = prompt.spec.system
     assert "tối đa 3 steps" in system and "không bỏ điều kiện" in system
     assert 'xưng "mình", gọi "bạn"' in system
-    assert "lưu dữ liệu trước thao tác" in system and "không tắt Windows" in system
+    assert "lưu tài liệu" in system and "không tắt Windows" in system
+    assert "ĐẦY ĐỦ các vế điều kiện đồng thời" in system and "tuyến xử lý tiếp theo" in system
+    assert "không nên mặc định một quan hệ" in system and "không tự từ chối" in system
     assert "chỉ đề xuất bước tiếp theo" in system and "không lặp bước" in system
     assert "tối đa 8 bước" not in system
     raw = (CONFIG / "prompts" / "b10_answer.yaml").read_text(encoding="utf-8")

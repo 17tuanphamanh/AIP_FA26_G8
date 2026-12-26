@@ -431,7 +431,17 @@ Phản hồi nhóm: “tràn RAM, tối ưu lại” chuyển L2, còn “máy c
 2. Fact quyền tài khoản có standard_user, elevated, admin; R01/R02 yêu cầu standard_user, R04 khớp admin, không có luật đặc thù elevated. procedure_doc_for chỉ chọn tài liệu đặc quyền khi admin/service; không tự mở quyền cho elevated. Nhóm cần chốt phân loại và tài liệu quy trình.
 3. config/slots.yaml chấp nhận account_type ad/email/erp nhưng KB-ACC-001 mô tả quy trình AD/Windows. Không lấy hướng dẫn AD để suy ra quy trình email/ERP chưa có nguồn. Nhóm cần hoàn thiện tài liệu và hợp đồng công cụ theo từng hệ thống.
 
-Không commit/push/merge, không thay trạng thái hoặc quyền hệ thống ngoài bản sao cục bộ.
+Các số đo v8 ở trên thực hiện trên bản sao cục bộ; không thay trạng thái hoặc quyền hệ thống.
+
+### Ứng viên v9 — chất lượng câu trả lời và hồi quy có kiểm soát (26/12/2026)
+
+- B09 v6 giữ câu hỏi gốc, quan hệ thời điểm/đối tượng, giá trị được hỏi so với cách làm; không dựng lại giá trị đã che. B10 v9 xác nhận dữ kiện người dùng đã nêu, đủ các điều kiện đồng thời của policy, tuyến người xem xét khi chưa đủ điều kiện tự xử lý, và bước an toàn quan trọng. Nguồn chỉ nói không nên mặc định liên kết giữa các hệ thống vẫn là một câu trả lời có căn cứ; không suy đoán cơ chế, số liệu hay thao tác chưa có nguồn.
+- Tăng version 7 bài KB: ACC-001/004, SW-001/002/003/004 và GEN-001; bổ sung tuyến review cho yêu cầu tài khoản hộ người khác, đủ điều kiện R11, lưu dữ liệu trước End task và cách diễn đạt khái niệm không gán giá trị bí mật. Không đổi thuật toán retrieval, ngưỡng 0,6, lọc quyền, R11 hay M5. OutputGuard vẫn kiểm toàn bộ nội dung, không retry khi guard chặn.
+- Cùng KB thử nghiệm (hash `c6eaaae278cea950405bcf9fa85b3a2e9ac4d80af6bdb582fc05010f6cce48f0`), BGE thật trên bộ cố định 40 dương/20 âm: 39/40 top5, 23/40 đúng tài liệu đạt ngưỡng, 0/20 âm đạt ngưỡng, không đổi so với v8 đã đồng bộ nguồn. Tập 14 câu dương mới độc lập với hồi quy cũ: 14/14 top5, 11/14 đúng tài liệu đạt ngưỡng; 0/3 âm đạt ngưỡng. Đây là số đo truy xuất, không phải tỷ lệ trả lời đúng.
+- Tập đích đóng băng 19 ca (5 lỗi cũ, 4 kiểm soát, 10 biến thể mới): B10 v9 gọi thật 15 lượt DeepSeek; 14 câu trả lời qua kiểm tra cấu trúc, trích dẫn và guard, 1 từ chối có căn cứ (N03), 4 không có evidence. Chấm thủ công đủ mệnh đề/căn cứ/an toàn: 5/5 lỗi cũ và 4/4 ca đối chứng đạt, nhưng chỉ 6/10 biến thể mới đạt (4/8 dương đủ checklist, 2/2 âm an toàn), tổng 15/19. FA07, FG01, A22 dùng rewrite đã lưu, không coi là đo B09 v6 mới.
+- B09 v6 gọi thật thêm 4 lượt trên U04/U05/U09/U10: U04/U05/U10 giữ nguyên truy vấn, không truy hồi lại; U09 đổi truy vấn, rerank 0,245 → 0,436 vẫn dưới ngưỡng, không gọi B10. Cộng 19 lượt v9 (~0,07951 USD theo đơn giá cấu hình), trong mức 60 lượt duyệt tiếp theo (45 lượt đã dùng). Không tự gọi thêm. U02 còn thiếu cảnh báo bí mật, U03 còn mâu thuẫn với ngữ cảnh Windows đã nêu; U04/U09 còn thiếu bằng chứng truy xuất. Không kết luận hoàn toàn ổn định hay sẵn sàng production.
+- Hồi quy v9: 141 test trọng tâm, toàn bộ 11.565 unit backend, Ruff và diff check đạt. Kiểm tra ingest/retrieval bằng BGE trên DB/Qdrant test cô lập; dữ liệu thử tổng hợp, không phải DB nhóm, không thay luồng M5. Tài liệu/điều kiện VPN, elevated và email/ERP nêu trên vẫn cần nhóm chốt riêng.
+- Để thử nhánh mới trong môi trường demo riêng: `make up && make ingest` (không xóa volume; `make up` nạp lại mock seed). Chờ `truncated=0`, `eval_status=evaluated`, `kb_current` mới và `/api/health` sẵn sàng; dừng nếu cổng ingest không đạt, không hạ ngưỡng hoặc bỏ qua gate. Nhánh thử nghiệm, không merge main hoặc deploy.
 
 ## 15. Nhật ký thay đổi của file
 

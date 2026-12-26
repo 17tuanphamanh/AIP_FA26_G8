@@ -1,6 +1,6 @@
 ---
 doc_id: KB-GEN-001
-version: 3
+version: 4
 request_type: general
 doc_type: troubleshooting
 owner: l1_lead
@@ -29,7 +29,7 @@ Hãy làm các bước tự xử lý ở mục tiếp theo trước khi liên h�
 Làm lần lượt các bước sau khi máy tính chạy chậm, bộ nhớ RAM đầy (Memory cao, còn gọi là tràn RAM) hoặc ứng dụng chiếm CPU cao. RAM là bộ nhớ hoạt động, khác dung lượng ổ đĩa C; kiểm tra đúng loại tài nguyên. Sau mỗi bước, dùng thử máy; máy đã nhanh trở lại thì dừng.
 
 1. Lưu tài liệu đang làm dở trước khi đóng hoặc dừng ứng dụng để tránh mất dữ liệu. Đóng các ứng dụng và tab trình duyệt không dùng tới.
-2. Mở Task Manager bằng Ctrl + Shift + Esc, chọn thẻ "Processes", bấm cột "CPU" hoặc "Memory". Chỉ bấm "End task" cho ứng dụng bạn biết và không cần; không tắt mục Windows hoặc hệ thống không rõ.
+2. Mở Task Manager bằng Ctrl + Shift + Esc, chọn thẻ "Processes", bấm cột "CPU" hoặc "Memory". Trước khi dừng ứng dụng, lưu tài liệu đang làm dở nếu còn thao tác được. Chỉ bấm "End task" cho ứng dụng bạn biết và không cần; không tắt mục Windows hoặc hệ thống không rõ.
 3. Nếu chưa ổn, khởi động lại máy bằng "Restart" thay vì "Shut down". Restart làm mới Windows hoàn toàn, còn Shut down trên nhiều máy chỉ ngủ đông.
 
 Nếu nghi vấn ổ đĩa, kiểm tra dung lượng ổ C trong "This PC". Nếu thanh dung lượng ổ C chuyển màu đỏ, xem tài liệu về dọn dung lượng ổ đĩa.

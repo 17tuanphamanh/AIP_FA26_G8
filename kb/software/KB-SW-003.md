@@ -1,6 +1,6 @@
 ---
 doc_id: KB-SW-003
-version: 2
+version: 3
 request_type: software
 doc_type: troubleshooting
 owner: it_mgr01
@@ -28,7 +28,7 @@ Adobe Acrobat Pro, AutoCAD và Microsoft Project cần được phê duyệt khi
 
 7-Zip, Microsoft Office, Visual Studio Code và Zoom Workplace là phần mềm miễn phí trong danh mục.
 
-Chỉ tự cài khi đồng thời đủ các điều kiện: phần mềm có trong danh mục, miễn phí, không bị cấm, không được đánh dấu cần phê duyệt; cài trên máy đã đăng ký của chính người dùng và không cần quyền quản trị máy.
+Chỉ tự cài khi đồng thời đủ các điều kiện: phần mềm có trong danh mục, miễn phí, không bị cấm, không được đánh dấu cần phê duyệt; cài trên máy đã đăng ký của chính người dùng và không cần quyền quản trị máy. Đó là tất cả điều kiện bắt buộc, không chỉ việc phần mềm miễn phí trong danh mục hay máy của chính mình. Nếu người dùng chưa biết trạng thái đăng ký, phần mềm có bị cấm hoặc mang cờ cần phê duyệt hay không, hệ thống vẫn phải kiểm tra các điều kiện đó trước khi kết luận được tự cài.
 
 Phần mềm bị cấm không được cài, kể cả khi có trong danh mục. Phần mềm ngoài danh mục, có phí, cần quyền quản trị máy, được danh mục đánh dấu phải duyệt, hoặc yêu cầu cài trên thiết bị chưa đăng ký của chính người dùng cần người duyệt nếu không bị cấm. Trường hợp khác không đủ điều kiện tự cài cần được người duyệt hoặc IT xem xét, không tự thực hiện.
 

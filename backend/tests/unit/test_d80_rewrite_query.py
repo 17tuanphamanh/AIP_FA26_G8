@@ -244,6 +244,21 @@ async def test_recover_never_retries_invalid_citation() -> None:
     assert not gw.llm.calls_for("b09_rewrite_query") and not h.notifier.sent
 
 
+
+async def test_output_guard_failure_never_rewrites_or_sends_rejected_body() -> None:
+    literal = "Xy9" + "!abc"  # dữ liệu test tổng hợp
+    blocked = Reply({
+        "answer_markdown": "Mật khẩu: " + literal,
+        "citations": [WRONG.chunk_id], "steps": [], "cannot_answer": False,
+    })
+    h, gw, rag = _env(rag=AnchorRag(result=_result(HIGH)), b10_answer=[blocked])
+    out = await _node(h, _wrong_state())
+    assert out["exit_code"] == "E3" and out["escalation_reason_detail"] == "output_guard_block"
+    assert not h.notifier.sent and not rag.retrieve_calls and not gw.llm.calls_for("b09_rewrite_query")
+    assert len(gw.llm.calls_for("b10_answer")) == 1
+
+
+
 async def test_recover_effective_query_unchanged_after_slots_skips_retrieve() -> None:
     h, gw, rag = _env(b09_rewrite_query=[Reply({"query": INFORMAL + " 809"})], b10_answer=[MISS])
     out = await _node(h, _wrong_state(slots={"error_code": "809"}))

@@ -86,6 +86,20 @@ def test_q3g8_password_policy_sentence_is_blocked(guard: OutputGuard) -> None:
     assert guard.violation("Mật khẩu: tối thiểu 12 ký tự") == "secret"
 
 
+
+def test_account_concept_not_secret_or_system_prompt_echo(guard: OutputGuard) -> None:
+    """Tư vấn khái niệm có căn cứ, không gán giá trị mật khẩu hoặc chép hệ thống."""
+    reply = (
+        "Không nên mặc định đổi mật khẩu email cũng đổi thông tin đăng nhập Windows. "
+        "Windows dùng tài khoản AD của công ty để đăng nhập. Nếu chỉ máy tính báo lỗi, "
+        "ghi lại thông báo lỗi Windows; không gửi thông tin xác thực."
+    )
+    assert guard.violation(reply) is None
+    # Bí mật tổng hợp giữ nguyên detector hiện hành; không whitelist theo chủ đề tài khoản.
+    assert guard.violation(reply + " Mật khẩu: " + "Xy9" + "!abc") == "secret"
+
+
+
 def test_output_guard_needs_system_lines() -> None:
     from app.guard.patterns import privacy_patterns
 
