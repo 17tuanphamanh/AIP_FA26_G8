@@ -94,6 +94,7 @@ async def test_account_other_route_co_located(docs: dict[str, Doc]) -> None:
     assert "không được tự xử lý; cần chuyển người duyệt hoặc IT xem xét" in rule.content
     assert "tài khoản của chính người dùng" in rule.content
     assert "trạng thái đang hoạt động hoặc thử việc" in rule.content
+    assert "không gửi mật khẩu hoặc mã bí mật qua chat" in rule.content
 
 
 @pytest.mark.tokenizer_real
@@ -104,3 +105,16 @@ async def test_account_sync_concept_co_located(docs: dict[str, Doc]) -> None:
     assert "không nên mặc định thông tin đăng nhập Windows/AD cũng thay đổi" in concept.content
     assert "không xác nhận cơ chế đồng bộ cụ thể" in concept.content
     assert "cung cấp nội dung thông báo lỗi" in concept.content
+    assert "Outlook" in concept.content
+    assert "hệ thống đang gặp vấn đề là Windows/AD" in concept.content
+    assert "chưa xác định nguyên nhân" in concept.content
+
+
+@pytest.mark.tokenizer_real
+@pytest.mark.asyncio
+async def test_system_process_safe_steps_co_located(docs: dict[str, Doc]) -> None:
+    chunks = await _chunks(docs, "KB-GEN-001")
+    system_process = next(c for c in chunks if "Windows Explorer" in c.content and "Task Manager" in c.content)
+    for fact in ("không dừng tiến trình đó", "Lưu tài liệu đang làm dở", "Word, Excel",
+                 "nếu máy còn phản hồi", "không dừng tiến trình hệ thống hoặc tiến trình không rõ"):
+        assert fact in system_process.content

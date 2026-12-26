@@ -1,6 +1,6 @@
 ---
 doc_id: KB-GEN-001
-version: 4
+version: 5
 request_type: general
 doc_type: troubleshooting
 owner: l1_lead
@@ -9,7 +9,7 @@ sensitivity: internal
 enabled: true
 title: "Máy tính chạy chậm, đầy bộ nhớ RAM hoặc bị treo: tự xử lý trước khi báo IT"
 distractor: false
-tags: [general, máy chậm, máy bị treo, đơ máy, giật lag, task manager, đầy RAM, bộ nhớ RAM, Memory, CPU]
+tags: [general, máy chậm, máy bị treo, đơ máy, giật lag, Task Manager, đầy RAM, bộ nhớ RAM, Memory, CPU, Windows Explorer, File Explorer, End task, tài liệu chưa lưu]
 ---
 
 ## Dấu hiệu và nguyên nhân thường gặp khi máy tính chạy chậm
@@ -33,6 +33,12 @@ Làm lần lượt các bước sau khi máy tính chạy chậm, bộ nhớ RAM
 3. Nếu chưa ổn, khởi động lại máy bằng "Restart" thay vì "Shut down". Restart làm mới Windows hoàn toàn, còn Shut down trên nhiều máy chỉ ngủ đông.
 
 Nếu nghi vấn ổ đĩa, kiểm tra dung lượng ổ C trong "This PC". Nếu thanh dung lượng ổ C chuyển màu đỏ, xem tài liệu về dọn dung lượng ổ đĩa.
+
+## Khi tiến trình Windows sử dụng nhiều CPU hoặc bộ nhớ
+
+Nếu Task Manager hiển thị tiến trình Windows (ví dụ Windows Explorer, còn gọi là File Explorer) sử dụng nhiều CPU hoặc RAM, không dừng tiến trình đó như một ứng dụng thông thường. Lưu tài liệu đang làm dở trong Word, Excel hoặc ứng dụng khác nếu máy còn phản hồi, trước thao tác có thể làm gián đoạn công việc. Chỉ dùng End task cho ứng dụng biết rõ và không cần dùng; không dừng tiến trình hệ thống hoặc tiến trình không rõ.
+
+Nếu tiến trình hệ thống vẫn sử dụng nhiều tài nguyên sau các bước an toàn, ghi lại tên tiến trình, mức CPU/Memory và báo IT kiểm tra. Dữ liệu chưa lưu có thể bị mất khi ứng dụng hoặc hệ thống bị dừng.
 
 ## Khi máy tính bị treo hẳn
 

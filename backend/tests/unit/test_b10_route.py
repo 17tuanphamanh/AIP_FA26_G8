@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from app.core.clock import FakeClock
 from app.core.turn_budget import TurnDeadline, bind_turn_deadline
-from app.domain.answer import check_citations, render_answer
+from app.domain.answer import ACCOUNT_SECURITY_NOTE, check_citations, render_answer
 from app.domain.context import RequesterContext
 from app.domain.messages import ANSWER_CLOSING, SOURCE_KEYS
 from app.domain.states import (
@@ -33,6 +33,7 @@ from app.graph.context import RunContext, bind_run
 from app.graph.late_event import LateEvent, deliver_event
 from app.graph.nodes import b10_route
 from app.guard.output import OutputGuard
+from app.guard.privacy import NOTICE_SECRET
 from app.llm.providers.scripted import BadJSON, Reply, Script, Timeout, Unavailable
 from app.llm.registry import load_prompts
 from app.rag.models import EvidenceBlock, RetrievalSystemError
@@ -215,6 +216,62 @@ async def test_b10_guard_accepts_fa07_source_boundary_without_bypass() -> None:
     _nothing_sent(h2)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intent", ["account", "vpn"])
+@pytest.mark.parametrize("steps", [None, ["Ghi lại thông báo lỗi."]])
+async def test_grounded_account_note_only_after_valid_answer(intent: str, steps: list[str] | None) -> None:
+    refs = _account_source_refs() if intent == "account" else TOP
+    text = "Bạn kiểm tra hệ thống đang gặp lỗi."
+    h, _ = _env(answer=[_answer([refs[0].chunk_id], markdown=text, steps=steps)],
+                evidence=[_block(c) for c in refs])
+    guard = OutputGuard.from_config(CONFIG, [CANARY])
+    out = await _node(h, _state(intent=intent, retrieved=refs, retrieval_score=refs[0].score), output_guard=guard)
+    assert out["status"] == S_CONFIRMING
+    [(ticket, body, needs)] = h.notifier.sent
+    assert (ticket, needs) == ("t1", "confirm") and guard.violation(body) is None
+    assert body.count(ACCOUNT_SECURITY_NOTE) == int(intent == "account")
+    if intent == "account":
+        assert body.index(ACCOUNT_SECURITY_NOTE) < body.index("Nguồn:")
+        assert NOTICE_SECRET.startswith(ACCOUNT_SECURITY_NOTE)
+        if steps:
+            assert body.index(ACCOUNT_SECURITY_NOTE) < body.index(ANSWER_CLOSING)
+    assert out["conversation"][0]["sources"][0]["title"] == refs[0].title
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["no_evidence", "abstain", "blank", "invalid", "secret"])
+async def test_account_note_does_not_make_invalid_answer_grounded(kind: str) -> None:
+    refs = _account_source_refs()
+    guard = OutputGuard.from_config(CONFIG, [CANARY])
+    if kind == "no_evidence":
+        h, _ = _env(evidence=[])
+        out = await _node(h, _state(intent="account", retrieved=[], retrieval_score=0.0), output_guard=guard)
+        assert out["status"] == S_ESCALATED and out["exit_code"] == "E3"
+        _nothing_sent(h)
+        return
+    match kind:
+        case "abstain":
+            reply = _answer([], markdown="", cannot=True)
+        case "blank":
+            reply = _answer([refs[0].chunk_id], markdown="  ")
+        case "invalid":
+            reply = _answer(["invalid-anchor"], markdown="Kiểm tra tài khoản.")
+        case _:
+            reply = _answer([refs[0].chunk_id], markdown="Mật khẩu: " + "Xy9" + "!abc")
+    h, _ = _env(answer=[reply], evidence=[_block(c) for c in refs])
+    out = await _node(h, _state(intent="account", retrieved=refs, retrieval_score=refs[0].score), output_guard=guard)
+    assert out["status"] == S_ESCALATED and out["exit_code"] == "E3"
+    _nothing_sent(h)
+
+
+def test_account_note_source_boundary_keeps_full_guard() -> None:
+    guard = OutputGuard.from_config(CONFIG, [CANARY])
+    refs = _account_source_refs()
+    body = render_answer("Sau khi đặt lại mật khẩu", None, refs, account_safety=True)
+    assert ACCOUNT_SECURITY_NOTE in body and guard.violation(body) is None
+    assert guard.violation(render_answer("Mật khẩu: Xy9!abc", None, refs, account_safety=True)) == "secret"
+
+
 # ---- đường vui ở node: gửi đúng 1 lần, hạn 48 h, lineage cùng audit, conversation đúng khuôn --------------------------
 
 
@@ -235,13 +292,13 @@ async def test_info_answer_sends_once_sets_confirm_deadline_and_lineage() -> Non
     assert (wait["kind"], wait["deadline"], wait["created_turn"]) == ("confirm", h.clock.now() + timedelta(hours=48),
                                                                       "T1")  # fmt: skip
     [lin] = h.audit.lineage
-    assert lin == {"prompt_id": "b10_answer", "prompt_version": "9", "model": "scripted", "kb_version": KBV,
+    assert lin == {"prompt_id": "b10_answer", "prompt_version": "11", "model": "scripted", "kb_version": KBV,
                    "commit_sha": None,  # Phase 4 P4: NodeDeps.commit_sha (test: None)
                    "ticket_id": "t1", "turn_id": "T1", "step": "B10", "created_at": h.clock.now()}  # fmt: skip
     row = _only(h)
     assert (row["event"], row["to_status"]) == ("deflected_info_only", S_CONFIRMING)
     assert row["detail"]["citation"] == "ok" and row["detail"]["cited"] == [c.chunk_id for c in TOP]
-    assert row["detail"]["prompt"] == "b10_answer@9" and row["detail"]["evidence_truncated"] is False
+    assert row["detail"]["prompt"] == "b10_answer@11" and row["detail"]["evidence_truncated"] is False
     # audit/lineage không mang chữ người dùng hay chữ LLM (3.6)
     blob = repr(h.audit.rows) + repr(h.audit.lineage)
     assert QUESTION not in blob and ANSWER_TEXT not in blob and "Mở ABC Connect" not in blob

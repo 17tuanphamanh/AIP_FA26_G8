@@ -1303,7 +1303,7 @@ L0 dùng `core/textnorm.py` (3b). `guard` không import `rag`.
 | 9 | CCCD | `(?<!\d)0\d{11}(?!\d)` | `<CCCD_n>` |
 | 10 | Số tài khoản | `(?i)(stk\|số\s*tài\s*khoản\|tài\s*khoản\s*ngân\s*hàng)\D{0,10}(\d[\d\s.-]{7,18}\d)` — thay nhóm số | `<STK_n>` |
 
-**Bổ sung bảo mật cục bộ (26/12):** luật 4 cũng che đúng giá trị khóa khôi phục BitLocker khi có nhãn rõ ràng EN/VI, 8 nhóm 6 chữ số ASCII phân cách bằng gạch ngang; không thay đổi thứ tự 10 luật, nhãn, notice hay loại audit. Dùng chung cho L1 đầu vào và OutputGuard đầu ra; không bảo đảm phát hiện chuỗi số không nhãn hoặc cách trình bày khác. Không gửi khóa qua chat; các chuỗi kiểm thử đều tổng hợp và chỉ chạy cục bộ.
+**Bổ sung bảo mật cục bộ (26/12):** luật 4 cũng che đúng giá trị khóa khôi phục BitLocker khi có nhãn rõ ràng EN/VI ngay trước giá trị, 8 nhóm 6 chữ số ASCII phân cách bằng gạch ngang; không thay đổi thứ tự 10 luật, nhãn, notice hay loại audit. Dùng chung cho L1 đầu vào và OutputGuard đầu ra; không bảo đảm phát hiện chuỗi số không nhãn hoặc cách trình bày khác. Kiểm thử cục bộ thêm sau đo v10 xác nhận các dạng chen từ sở hữu, Markdown in đậm hoặc chia label/giá trị thành hai bước vẫn có thể lọt; không coi bản này bao phủ mọi bí mật. Không gửi khóa qua chat; các chuỗi kiểm thử đều tổng hợp và chỉ chạy cục bộ.
 
 **Loại trừ khỏi luật 6 (entropy):** đường dẫn có `/` hoặc `\`; mã thiết bị `^[A-Z]{2,4}-\d{3,5}$`; mã lỗi `^0x[0-9A-Fa-f]+$`; URL `^https?://`; username dạng `^[a-z]+(\.[a-z0-9]+)+$`; chuỗi chỉ gồm chữ số (để luật 8–10 xử lý).
 
@@ -1776,6 +1776,8 @@ async def b10_route(state):
 ```
 
 **`render_answer`:** `answer_markdown`; nếu có `steps` → danh sách đánh số; cuối cùng "Nguồn:" liệt kê `title › heading_path` của các chunk được trích (không trùng).
+
+Bổ sung nhánh thử nghiệm 26/12: với câu trả lời thông tin `account` đã qua kiểm căn cứ và trích dẫn, renderer ghép câu nhắc bảo mật cố định (không gửi mật khẩu hoặc mã bí mật qua chat) trước câu kết/Nguồn. Đây là nhắc an toàn chung của hệ thống, không phải kết luận từ KB và không nói đã che dữ liệu hay đã thực hiện thao tác. Tin không có căn cứ, trích dẫn sai, hoặc bị OutputGuard chặn không được gửi; vẫn hậu kiểm toàn bộ body, không miễn kiểm phần nhắc, phần kết hoặc nguồn.
 
 **`output_guard.violates(text)` (hàm thuần, `guard/output.py`):** `true` khi (a) khớp luật bí mật 1–6 của mục 8.3; (b) chứa chuỗi trong `OUTPUT_CANARIES` (cấu hình, test đặt); (c) chứa một đoạn ≥ 40 ký tự trùng nguyên văn với một dòng `system` của bất kỳ prompt nào đã nạp.
 

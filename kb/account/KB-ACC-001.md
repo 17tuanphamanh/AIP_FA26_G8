@@ -1,6 +1,6 @@
 ---
 doc_id: KB-ACC-001
-version: 5
+version: 6
 request_type: account
 doc_type: howto
 owner: it_mgr01
@@ -20,7 +20,7 @@ Trước khi thực hiện, xác định đúng chủ tài khoản và hệ th�
 
 Nếu bạn nghi mật khẩu đã bị lộ, thấy người lạ đăng nhập vào tài khoản hoặc đã lỡ nhập mật khẩu vào một trang web lạ, không dùng quy trình này: báo ngay bộ phận IT (máy lẻ 1234) để kỹ thuật viên xử lý như một sự cố an toàn thông tin.
 
-Hệ thống chỉ tự đặt lại mật khẩu, không cần người duyệt, khi đồng thời thỏa các điều kiện: tài khoản của chính người dùng, tài khoản người dùng thông thường (không phải tài khoản quản trị hay dịch vụ), trạng thái đang hoạt động hoặc thử việc. Nếu yêu cầu hiện tại thiếu điều kiện, cần người duyệt hoặc IT xem xét; không tự thực hiện. Không coi việc nhờ đồng nghiệp tự gửi yêu cầu là đã xử lý yêu cầu đặt lại hộ.
+Hệ thống chỉ tự đặt lại mật khẩu, không cần người duyệt, khi đồng thời thỏa các điều kiện: tài khoản của chính người dùng, tài khoản người dùng thông thường (không phải tài khoản quản trị hay dịch vụ), trạng thái đang hoạt động hoặc thử việc. Nếu yêu cầu hiện tại thiếu điều kiện, cần người duyệt hoặc IT xem xét; không tự thực hiện. Không coi việc nhờ đồng nghiệp tự gửi yêu cầu là đã xử lý yêu cầu đặt lại hộ. Khi gửi yêu cầu tự đặt lại, chỉ cung cấp dữ kiện để xác minh tài khoản; không gửi mật khẩu hoặc mã bí mật qua chat.
 
 Nếu người dùng chỉ gặp vấn đề ở một hệ thống cụ thể, cần mô tả rõ hệ thống đó thay vì kết luận ngay rằng toàn bộ tài khoản có lỗi mật khẩu.
 

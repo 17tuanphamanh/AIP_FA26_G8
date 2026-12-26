@@ -143,9 +143,9 @@ async def test_three_steps_not_truncated() -> None:
 # ---- b10_answer v3 ---------------------------------------------------------------------------------------------------------
 
 
-def test_b10_answer_prompt_v9_short_safe_steps_and_voice() -> None:
+def test_b10_answer_prompt_v11_short_safe_steps_and_voice() -> None:
     prompt = {p.id: p for p in load_prompts(CONFIG / "prompts")}["b10_answer"]
-    assert prompt.spec.version == 9  # ứng viên mới, kiểm hợp đồng phiên bản và nội dung
+    assert prompt.spec.version == 11  # ứng viên mới, kiểm hợp đồng phiên bản và nội dung
     system = prompt.spec.system
     assert "tối đa 3 steps" in system and "không bỏ điều kiện" in system
     assert 'xưng "mình", gọi "bạn"' in system
@@ -154,5 +154,8 @@ def test_b10_answer_prompt_v9_short_safe_steps_and_voice() -> None:
     assert "không nên mặc định một quan hệ" in system and "không tự từ chối" in system
     assert "chỉ đề xuất bước tiếp theo" in system and "không lặp bước" in system
     assert "tối đa 8 bước" not in system
+    assert "đã xác định hệ thống đang báo lỗi" in system
+    assert "Phân biệt triệu chứng đã quan sát" in system
+    assert "không yêu cầu bí mật" in system
     raw = (CONFIG / "prompts" / "b10_answer.yaml").read_text(encoding="utf-8")
     assert raw.index("# v3") < raw.index("# v4") < raw.index("id: b10_answer")  # lý do tăng version ghi đầu file

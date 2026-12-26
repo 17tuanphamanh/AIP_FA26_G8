@@ -1,24 +1,24 @@
 ---
 doc_id: KB-ACC-004
-version: 4
+version: 5
 request_type: account
 doc_type: faq
 owner: it_mgr01
 updated_at: 2026-12-26
 sensitivity: internal
 enabled: true
-title: "Đổi mật khẩu email và đăng nhập Windows (AD)"
+title: "Đổi thông tin đăng nhập email (Outlook) và Windows (AD)"
 distractor: true
-tags: [account, email, windows, mật khẩu, tài khoản AD, mật khẩu email]
+tags: [account, email, Outlook, Windows, mật khẩu, tài khoản AD, thông tin đăng nhập, mật khẩu email]
 ---
 
 ## Xác định đúng hệ thống đang gặp vấn đề
 
-Khi người dùng gặp vấn đề về mật khẩu, trước tiên cần xác định hệ thống nào đang không đăng nhập được.
+Khi người dùng đã nêu rõ hệ thống không đăng nhập được, đó là hệ thống cần hỗ trợ; chỉ hỏi thêm hệ thống khi chưa có dữ kiện này. Email có thể được truy cập qua ứng dụng như Outlook; tên ứng dụng không đủ để xác định cơ chế xác thực hay liên kết với hệ thống khác.
 
 Windows dùng tài khoản AD của công ty để đăng nhập. Người dùng nên nêu rõ lỗi xảy ra ở email, Windows hay hệ thống khác, kèm thông báo lỗi; không gửi thông tin xác thực. Chỉ biết thông tin đăng nhập không dùng được thì chưa đủ xác định cách xử lý.
 
-Khi đổi mật khẩu email, không nên mặc định thông tin đăng nhập Windows/AD cũng thay đổi, hoặc ngược lại. Tài liệu này không xác nhận cơ chế đồng bộ cụ thể giữa hai hệ thống. Nếu chỉ Windows báo lỗi còn email vẫn sử dụng được, cần kiểm tra đúng hệ thống Windows/AD và cung cấp nội dung thông báo lỗi. Việc lỗi xảy ra sau khi thay đổi thông tin đăng nhập không đủ căn cứ kết luận nguyên nhân; không mặc định đổi ở hệ thống này sẽ xử lý lỗi ở hệ thống khác.
+Khi đổi mật khẩu email, không nên mặc định thông tin đăng nhập Windows/AD cũng thay đổi, hoặc ngược lại. Tài liệu này không xác nhận cơ chế đồng bộ cụ thể giữa hai hệ thống. Nếu người dùng xác nhận chỉ Windows báo lỗi còn email sử dụng được, hệ thống đang gặp vấn đề là Windows/AD; cung cấp nội dung thông báo lỗi để IT kiểm tra, chưa xác định nguyên nhân từ dữ kiện này. Việc lỗi xảy ra sau khi thay đổi thông tin đăng nhập không đủ căn cứ kết luận nguyên nhân; không mặc định đổi ở hệ thống này sẽ xử lý lỗi ở hệ thống khác.
 
 ## Không sử dụng nhầm hướng dẫn
 

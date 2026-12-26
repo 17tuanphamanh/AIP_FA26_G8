@@ -368,7 +368,9 @@ def make(deps: NodeDeps) -> NodeFn:
         info["cited"] = [c.chunk_id for c in cited]
         intro = symptom_intro((state.get("slots") or {}).get("device_id"), state.get("facts") or {}) if symptom else None
         steps, info["steps_truncated"] = cap_steps(ans.steps)  # Q2 M2: tối đa 3 bước, bước LLM xếp đầu được giữ
-        body = render_answer(ans.answer_markdown, steps, cited, intro=intro)
+        body = render_answer(
+            ans.answer_markdown, steps, cited, intro=intro, account_safety=state.get("intent") == "account",
+        )
         # Hứa chuyển → chuyển thật (E8). Xét TỪNG phần chữ LLM sẽ gửi (câu dẫn, bước giữ lại), không xét `body`: câu kết cố định khớp mẫu.
         if int(state.get("followup_round") or 0) > 0 and any(promises_handoff(t) for t in (ans.answer_markdown, *steps)):
             return await _dead_end(state, info, step="B10", event="answer_promises_handoff")

@@ -26,6 +26,8 @@ type CitationVerdict = Literal["ok", "no_grounding", "invalid_citation"]
 
 SOURCES_HEADER = "Nguồn:"
 PATH_SEP = " › "
+# Cùng câu đầu của NOTICE_SECRET (không nói bí mật đã được che khi chưa phát hiện bí mật).
+ACCOUNT_SECURITY_NOTE = "Vui lòng không gửi mật khẩu hoặc mã bí mật qua chat."
 MAX_ANSWER_STEPS = 3  # Q2 M2 (ĐP 09/11): câu trả lời B10 tối đa 3 bước
 
 
@@ -43,9 +45,10 @@ def check_citations(citations: Sequence[str], *, cannot_answer: bool, anchors: A
 
 
 def render_answer(
-    answer_markdown: str, steps: Sequence[str] | None, cited: Sequence[ChunkRef], *, intro: str | None = None
+    answer_markdown: str, steps: Sequence[str] | None, cited: Sequence[ChunkRef], *, intro: str | None = None,
+    account_safety: bool = False,
 ) -> str:
-    """`intro` (Q2 M1): câu mở đầu do CODE ghép từ fact (`messages.symptom_intro`) — đứng trước phần trả lời của LLM."""
+    """`intro` (Q2 M1) là lời mở đầu từ fact. `account_safety` là cảnh báo chung do CODE sở hữu, chỉ cho tin account có căn cứ."""
     parts: list[str] = []
     if intro:
         parts.append(intro)
@@ -54,6 +57,9 @@ def render_answer(
     numbered = [s.strip() for s in steps or () if s.strip()]
     if numbered:
         parts.append("\n".join(f"{i}. {s}" for i, s in enumerate(numbered, 1)))
+    if account_safety and (answer_markdown.strip() or numbered):
+        parts.append(ACCOUNT_SECURITY_NOTE)
+    if numbered:
         parts.append(ANSWER_CLOSING)
     sources = list(dict.fromkeys(f"{c.title}{PATH_SEP}{c.heading_path}" for c in cited))
     if sources:
