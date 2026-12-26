@@ -1303,6 +1303,8 @@ L0 dùng `core/textnorm.py` (3b). `guard` không import `rag`.
 | 9 | CCCD | `(?<!\d)0\d{11}(?!\d)` | `<CCCD_n>` |
 | 10 | Số tài khoản | `(?i)(stk\|số\s*tài\s*khoản\|tài\s*khoản\s*ngân\s*hàng)\D{0,10}(\d[\d\s.-]{7,18}\d)` — thay nhóm số | `<STK_n>` |
 
+**Bổ sung bảo mật cục bộ (26/12):** luật 4 cũng che đúng giá trị khóa khôi phục BitLocker khi có nhãn rõ ràng EN/VI, 8 nhóm 6 chữ số ASCII phân cách bằng gạch ngang; không thay đổi thứ tự 10 luật, nhãn, notice hay loại audit. Dùng chung cho L1 đầu vào và OutputGuard đầu ra; không bảo đảm phát hiện chuỗi số không nhãn hoặc cách trình bày khác. Không gửi khóa qua chat; các chuỗi kiểm thử đều tổng hợp và chỉ chạy cục bộ.
+
 **Loại trừ khỏi luật 6 (entropy):** đường dẫn có `/` hoặc `\`; mã thiết bị `^[A-Z]{2,4}-\d{3,5}$`; mã lỗi `^0x[0-9A-Fa-f]+$`; URL `^https?://`; username dạng `^[a-z]+(\.[a-z0-9]+)+$`; chuỗi chỉ gồm chữ số (để luật 8–10 xử lý).
 
 **Không che:** username, mã thiết bị, đường dẫn thư mục, mã lỗi, email công ty (cần cho slot).
