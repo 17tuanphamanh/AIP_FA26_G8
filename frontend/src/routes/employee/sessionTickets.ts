@@ -7,7 +7,7 @@
 // chỉ lấy từ câu yêu cầu, không lấy từ câu trả lời.
 import { useSyncExternalStore } from "react";
 import type { TicketListItem } from "../../api/types.ts";
-import type { Tone } from "./status.ts";
+import { displayTone, type Tone } from "./status.ts";
 
 export type SessionTicket = {
   ticket_id: string;
@@ -98,13 +98,16 @@ export type RecentTicket = Pick<SessionTicket, "ticket_id" | "request" | "tone">
 
 /** Chấm của ticket CHỈ có trong danh sách API (không có `waiting_for` — danh sách không đọc checkpoint): xong → xanh lá;
  *  đã kết thúc khác / có mã thoát (đã chuyển, dừng, bị từ chối, chặn) → xám; chưa kết thúc → cam. */
-export function listTone(item: Pick<TicketListItem, "final_state" | "exit_code">): Tone {
+export function listTone(item: Pick<TicketListItem, "final_state" | "exit_code" | "display_status" | "settled">): Tone {
+  if (item.final_state && item.settled === false) return "processing";
+  const projected = displayTone(item.display_status);
+  if (projected) return projected;
   if (item.final_state === "S_RESOLVED") return "done";
   if (item.final_state || item.exit_code) return "closed";
   return "waiting";
 }
 
-/** Ticket trong phiên trước (mới nhất trước, giữ chấm + tiêu đề của phiên — câu đã che thì vẫn DEFAULT_TITLE), rồi ticket
+/** Ticket trong phiên trước (mới nhất trước, giữ tiêu đề của phiên, lấy chấm từ trạng thái server nếu có — câu đã che thì vẫn DEFAULT_TITLE), rồi ticket
  *  từ API theo thứ tự backend (`created_at DESC`) mà phiên chưa có. Khử trùng theo `ticket_id`; bỏ id trong `hidden` (menu ⋯
  *  "Xóa" — lọc, không đổi thứ tự các mục còn lại). */
 export function recentTickets(
@@ -114,10 +117,13 @@ export function recentTickets(
 ): RecentTicket[] {
   const seen = new Set<string>(hidden);
   const out: RecentTicket[] = [];
+  const server = new Map(fromApi.map((item) => [item.ticket_id, item]));
   for (const t of session) {
     if (seen.has(t.ticket_id)) continue;
     seen.add(t.ticket_id);
-    out.push({ ticket_id: t.ticket_id, request: t.request, tone: t.tone });
+    const item = server.get(t.ticket_id);
+    const authoritative = item && (item.final_state !== null || item.display_status != null);
+    out.push({ ticket_id: t.ticket_id, request: t.request, tone: authoritative ? listTone(item) : t.tone });
   }
   for (const item of fromApi) {
     if (seen.has(item.ticket_id)) continue;

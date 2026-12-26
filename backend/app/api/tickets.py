@@ -77,6 +77,13 @@ from app.domain.override import (
 )
 from app.domain.session_memory import can_follow, follow_up_open, prior_label_hint
 from app.domain.states import S_CLARIFYING, S_CONFIRMING, S_NEW
+from app.domain.ticket_display import (
+    DisplayRow,
+    DisplayStatus,
+    display_status,
+    family_status,
+    row_status,
+)
 from app.graph.late_event import InvalidReply, Validate, start_event
 from app.guard import injection
 from app.guard.normalize import l0
@@ -91,10 +98,11 @@ _CHILD_INDEX = re.compile(r"[0-9]{1,2}")  # khoá `items` của `/reply` = id co
 NOT_FOUND = "not_found"
 PURGED = "conversation_purged"  # M2: 410 — hội thoại đã dọn theo hạn giữ
 
-type WaitingFor = Literal["clarify", "approval", "confirm", "reply"]
+type WaitingFor = Literal["clarify", "approval", "confirm", "reply", "risk_review"]
 WAITING_FOR: dict[str, WaitingFor] = {
     "clarify_wait": "clarify", "approval_wait": "approval", "confirm_wait": "confirm",
     "parent_reply_wait": "reply",
+    "risk_review_wait": "risk_review",
 }  # fmt: skip
 
 
@@ -207,6 +215,9 @@ class TicketView(BaseModel):
     can_follow_up: bool = False
     # D-99 (17/11): tiến độ xử lý của bộ phận IT cho từng ca của ticket (và con của nó) — None khi không có ca / nguồn ca không có.
     handling: list[HandlingView] | None = None
+    # True only after final graph checkpoint and current turn have closed. Optional compatibility for old clients.
+    settled: bool | None = None
+    display_status: DisplayStatus | None = None
 
 
 REQUEST_TEXT_MAX = 500
@@ -224,6 +235,8 @@ class TicketListItem(BaseModel):
     exit_code: str | None
     created_at: datetime
     closed_at: datetime | None
+    display_status: DisplayStatus | None = None
+    settled: bool | None = None
 
 
 class TicketList(BaseModel):
@@ -318,13 +331,36 @@ async def list_tickets(
     """P3 "Gần đây": ticket gốc của CHÍNH người gọi — lọc `requester_id = p.user_id` cho MỌI vai (kể cả `ticket:read:any`: danh
     sách không bao giờ có ticket người khác). Chỉ DB (không checkpoint); route đọc như `GET /{id}` — không bộ đếm 429."""
     rows = await desk.tickets.list_own(p.user_id, limit)
-    return TicketList(items=[
-        TicketListItem(
-            ticket_id=r.ticket_id, request_text=request_text_of(r, None), final_state=r.final_state, exit_code=r.exit_code,
-            created_at=r.created_at, closed_at=r.closed_at,
-        )
-        for r in rows
-    ])  # fmt: skip
+    batch = await desk.tickets.display_rows([r.ticket_id for r in rows])
+    by_id = {r.ticket_id: r for r in batch}
+    children: dict[str, list[DisplayStatus | None]] = {}
+    family_open: set[str] = set()
+    for item in batch:
+        if item.parent_ticket_id is not None:
+            children.setdefault(item.parent_ticket_id, []).append(row_status(item))
+            if item.open_turn:
+                family_open.add(item.parent_ticket_id)
+    items = []
+    for row in rows:
+        projected = by_id.get(row.ticket_id)
+        # The second read may see a newer committed outcome than list_own; keep all displayed
+        # terminal fields from that same projection, rather than mixing two snapshots.
+        final_state = projected.final_state if projected else row.final_state
+        settled = None
+        shown = None
+        if projected is not None:
+            settled = final_state is not None and not projected.open_turn and row.ticket_id not in family_open
+            shown = (
+                "processing" if final_state is not None and not settled
+                else family_status(row_status(projected), children.get(row.ticket_id, ()), final=final_state is not None,
+                                   own_handling=projected.handling_stage is not None, escalated_parent=final_state == "S_ESCALATED")
+            )
+        items.append(TicketListItem(
+            ticket_id=row.ticket_id, request_text=request_text_of(row, None), final_state=final_state,
+            exit_code=projected.exit_code if projected else row.exit_code, created_at=row.created_at,
+            closed_at=projected.closed_at if projected else row.closed_at, settled=settled, display_status=shown,
+        ))  # fmt: skip
+    return TicketList(items=items)
 
 
 @router.post("/api/tickets/{ticket_id}/hide", status_code=204, responses=HIDE_ERRORS)
@@ -368,6 +404,9 @@ async def read_ticket(
     if row.final_state is not None and not values:  # M2: ticket đã kết thúc mà checkpoint rỗng = job hạn giữ đã dọn (90 ngày)
         raise HTTPException(410, PURGED)
     progress = None
+    child_display: dict[str, DisplayStatus | None] = {}
+    child_open = False
+    batch: list[DisplayRow] = []
     if row.is_parent:  # T20b P11: chỉ DB (`children_progress_rows`) + checkpoint CHA (danh sách con, seed, `awaiting`)
         children = list(values.get("children") or [])
         seeds = values.get("child_seeds") or {}
@@ -376,6 +415,13 @@ async def read_ticket(
             await desk.tickets.children_progress_rows(ticket_id, children),
             {cid: child_title(seeds.get(cid) or {}) for cid in children}, awaiting,
         )  # fmt: skip
+        batch = await desk.tickets.display_rows([ticket_id])
+        children_rows = [item for item in batch if item.parent_ticket_id == ticket_id]
+        child_display = {item.ticket_id: row_status(item) for item in children_rows}
+        child_open = any(item.open_turn for item in children_rows)
+        for item in progress:
+            if item["child_id"] in child_display:
+                item["display_status"] = child_display[item["child_id"]]
     waiting_for = WAITING_FOR.get(snap.next[0]) if snap.next else None
     deadline = None
     if row.final_state is None and row.is_parent:  # cha: hạn riêng → hạn sớm nhất phiếu `pending` của con → None
@@ -384,6 +430,26 @@ async def read_ticket(
         deadline = await desk.approvals.open_deadline(ticket_id, waiting_for)
     parent = await desk.tickets.get(row.parent_ticket_id) if row.parent_ticket_id is not None else None
     handling = await _handling(request, [ticket_id, *(values.get("children") or [])])
+    settled = row.final_state is not None and not child_open and await desk.runner.terminal_settled(snap)
+    own_handling = [h for h in (handling or ()) if h.ticket_id == ticket_id]
+    last = own_handling[-1] if own_handling else None
+    consent = values.get("action_consent")
+    # If the optional detailed handling read fails, the read-only batch projection can still
+    # report an actual stage/result without revealing notes, while preserving handling=null.
+    projected = None
+    if last is None and row.final_state is not None and (row.final_state == "S_ESCALATED" or row.exit_code == "E0"):
+        if not batch:
+            batch = await desk.tickets.display_rows([ticket_id])
+        projected = next((item for item in batch if item.ticket_id == ticket_id), None)
+    handling_stage = last.stage if last else projected.handling_stage if projected else None
+    handling_result = last.close_result if last else projected.handling_result if projected else None
+    own_status = display_status(
+        final_state=row.final_state, close_reason=row.close_reason, exit_code=row.exit_code,
+        settled=settled, waiting=waiting_for, handling_stage=handling_stage,
+        handling_result=handling_result, consent_stop=values.get("consent_stop"),
+        requester_confirmation=isinstance(consent, dict) and consent.get("selected") is None,
+    )
+    shown = family_status(own_status, list(child_display.values()), final=row.final_state is not None, own_handling=handling_stage is not None, escalated_parent=row.final_state == "S_ESCALATED") if row.is_parent else own_status
     return TicketView(
         ticket_id=ticket_id,
         status=row.final_state or values.get("status") or S_NEW,
@@ -393,10 +459,10 @@ async def read_ticket(
         created_at=row.created_at, closed_at=row.closed_at, children_progress=progress, deadline=deadline,
         server_now=desk.clock.now(), request_text=request_text_of(row, parent.redacted_request if parent else None),
         can_follow_up=bool(
-            request.app.state.settings.enable_session_memory and follow_up_open(row.final_state) and row.parent_ticket_id is None
+            settled and request.app.state.settings.enable_session_memory and follow_up_open(row.final_state) and row.parent_ticket_id is None
             and row.requester_id == p.user_id
         ),
-        handling=handling,
+        handling=handling, settled=settled, display_status=shown,
     )  # fmt: skip
 
 

@@ -1,9 +1,9 @@
 // P3 "Gần đây" (lỗi mất danh sách sau F5 / đăng nhập lại): thanh bên đọc `GET /api/tickets` (backend/app/api/tickets.py
-// `list_tickets` — ticket gốc của CHÍNH người gọi, mới nhất trước) MỘT lần, ghép với ticket vừa tạo trong phiên (khử trùng
-// theo `ticket_id`, ticket trong phiên đứng trước và giữ chấm/tiêu đề như cũ). API lỗi → vẫn hiện ticket trong phiên, không
+// `list_tickets` — ticket gốc của CHÍNH người gọi, mới nhất trước) theo nhịp và lúc đổi bước, ghép với ticket vừa tạo trong phiên (khử trùng
+// theo `ticket_id`, ticket trong phiên đứng trước và giữ tiêu đề, chấm theo server nếu có). API lỗi → vẫn hiện ticket trong phiên, không
 // chữ đỏ. Đổi người dùng → không lộ danh sách người trước. Không ghi danh sách xuống localStorage/sessionStorage.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Me, TicketListItem } from "../api/types.ts";
@@ -68,6 +68,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
   sessionTickets.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -119,7 +120,7 @@ describe("Gần đây — tải từ API (giả F5: mount mới, bộ nhớ phi�
 });
 
 describe("Gần đây — ghép với ticket vừa tạo trong phiên", () => {
-  it("khử trùng theo ticket_id; ticket trong phiên đứng trước và giữ chấm + tiêu đề của phiên", async () => {
+  it("khử trùng theo ticket_id; ticket trong phiên đứng trước và giữ tiêu đề phiên, lấy chấm server", async () => {
     sessionTickets.add("s1", "câu phiên 1", []);
     sessionTickets.add("dup", "câu phiên dup", []); // mới nhất trong phiên
     stubFetch(() =>
@@ -133,17 +134,31 @@ describe("Gần đây — ghép với ticket vừa tạo trong phiên", () => {
     mount(AN);
     await waitFor(() => expect(titles()).toEqual(["câu phiên dup", "câu phiên 1", "ticket cũ"]));
     expect(screen.queryByText("bản backend dup")).toBeNull();
-    expect(dotOf("câu phiên dup")).toContain("bg-fpt-blue"); // tone của phiên (processing), không lấy final_state của API
+    expect(dotOf("câu phiên dup")).toContain("bg-done"); // trạng thái cuối từ server thắng chấm phiên
     expect(dotOf("ticket cũ")).toContain("bg-done");
   });
 
-  it("tạo ticket mới sau khi đã tải → hiện ngay ở đầu, không gọi lại API", async () => {
+  it("tạo ticket mới sau khi đã tải → hiện ngay ở đầu, đồng thời làm mới API", async () => {
     stubFetch(() => json(200, { items: [item({ ticket_id: "old", request_text: "ticket cũ" })] }));
     mount(AN);
     await waitFor(() => expect(titles()).toEqual(["ticket cũ"]));
     sessionTickets.add("new", "ticket mới", []);
     await waitFor(() => expect(titles()).toEqual(["ticket mới", "ticket cũ"]));
-    expect(listCalls).toHaveLength(1);
+    await waitFor(() => expect(listCalls).toHaveLength(2));
+  });
+
+  it("quay lại tab: cập nhật trạng thái server ngay cả khi chấm phiên cũ", async () => {
+    sessionTickets.add("t", "yêu cầu đang chờ", []);
+    stubFetch((call) => json(200, { items: [item({
+      ticket_id: "t", display_status: call === 1 ? "risk_review" : "it_completed",
+      final_state: call === 1 ? null : "S_ESCALATED", settled: call !== 1,
+    })] }));
+    mount(AN);
+    await waitFor(() => expect(dotOf("yêu cầu đang chờ")).toContain("bg-fpt-orange"));
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    await waitFor(() => expect(dotOf("yêu cầu đang chờ")).toContain("bg-done"));
+    expect(listCalls).toHaveLength(2);
   });
 
   it("ticket phiên có notices (đã che) vẫn giữ tiêu đề mặc định của phiên, không lấy câu gốc ở đâu", async () => {
@@ -234,4 +249,22 @@ describe("Gần đây — chữ trống, quyền, lưu trữ", () => {
     const written = setItem.mock.calls.flat().join(" ");
     for (const s of ["api1", "s1", "ticket từ api", "ticket trong phiên"]) expect(written).not.toContain(s);
   });
+});
+
+it.each([401, 403, 404, 410, 503])("list refetch %s hides stale titles only for definitive denial", async (status) => {
+  sessionTickets.add("detail", "Phiên riêng", []);
+  let failed = false;
+  stubFetch(() => failed ? json(status, { detail: "not_found" }) : json(200, { items: [item({ ticket_id: "saved", request_text: "Yêu cầu đã đọc" })] }));
+  const { client } = mount(AN);
+  await waitFor(() => expect(titles()).toEqual(["Phiên riêng", "Yêu cầu đã đọc"]));
+  failed = true;
+  await client.refetchQueries({ queryKey: ["tickets", "mine", AN.user_id], exact: true });
+  if (status !== 503) {
+    await screen.findByText("Không thể xem danh sách yêu cầu.");
+    expect(titles()).toEqual([]);
+    expect(screen.queryByText("Phiên riêng")).toBeNull();
+    expect(screen.queryByText("Yêu cầu đã đọc")).toBeNull();
+  } else {
+    await waitFor(() => expect(titles()).toEqual(["Phiên riêng", "Yêu cầu đã đọc"]));
+  }
 });

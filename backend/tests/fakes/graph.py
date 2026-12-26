@@ -85,6 +85,7 @@ from app.domain.final import FinalSummary
 from app.domain.override import DecisionTrail, OverrideRecord
 from app.domain.session_memory import FollowUpSource
 from app.domain.states import S_ESCALATED
+from app.domain.ticket_display import DisplayRow
 from app.domain.ticket_state import ExecutionResult
 from app.graph.builder import build_graph, fake_nodes, real_nodes, with_risk_review
 from app.graph.checkpoint import make_serde
@@ -626,6 +627,7 @@ class MemoryTickets:
         self.audit: MemoryAudit | None = None  # harness nối — `open_candidates` đọc `intent` từ dòng audit B3 (như SQL)
         self.open_candidates_error: BaseException | None = None  # M1: tiêm lỗi đọc store báo trùng
         self.session_exit_count_error: BaseException | None = None  # Q13c: tiêm lỗi đếm ticket cùng phiên (B20)
+        self.display_escalations: MemoryEscalations | None = None
         self.reviews: MemoryRiskReviews | None = None  # harness nối — D-104 R2: con đang chờ L1 xác minh cũng là "đã dừng"
 
     def reviewing(self, ticket_id: str) -> bool:
@@ -688,6 +690,33 @@ class MemoryTickets:
                and (requester_id, t) not in self.hidden]  # fmt: skip
         own.sort(key=lambda t: (self.rows[t]["created_at"], t), reverse=True)
         return [row for t in own[:limit] if (row := await self.get(t)) is not None]
+
+    async def display_rows(self, root_ids: Sequence[str]) -> list[DisplayRow]:
+        roots = set(root_ids)
+        out = []
+        for tid, r in self.rows.items():
+            parent = self.rows.get(r["parent_ticket_id"] or "", {})
+            owned_child = r["parent_ticket_id"] in roots and parent.get("requester_id") == r["requester_id"]
+            if tid not in roots and not owned_child:
+                continue
+            final: FinalSummary | None = r["final"]
+            audits = [a for a in (self.audit.rows if self.audit else []) if a["ticket_id"] == tid
+                      and a.get("to_status") is not None and a.get("event") != "late_event"]
+            latest = audits[-1] if audits else {}
+            escs = [e for e in (self.display_escalations.rows if self.display_escalations else []) if e["ticket_id"] == tid]
+            esc = escs[-1] if escs else {}
+            stage = ("closed" if esc.get("closed_at") else "claimed" if esc.get("assigned_at") else
+                     "raised" if esc.get("tier") == 3 else "waiting") if esc else None
+            out.append(DisplayRow(
+                tid, r["parent_ticket_id"], r["is_parent"], final.final_state if final else None,
+                final.exit_code if final else None, final.close_reason if final else None, final.closed_at if final else None,
+                any(u["ticket_id"] == tid and u["ended_at"] is None for u in self._turns.rows.values()),
+                latest.get("to_status"), latest.get("event"),
+                any(a["ticket_id"] == tid and a["status"] == "pending" for a in self.approvals_table.values()),
+                self.reviewing(tid), stage, esc.get("close_result"),
+                (latest.get("detail") or {}).get("consent_stop") if latest.get("event") == "closed" else None,
+            ))
+        return out
 
     async def hide(self, user_id: str, ticket_id: str, at: datetime) -> None:
         """Như SQL: `INSERT … ON CONFLICT DO NOTHING` — lần sau giữ `hidden_at` cũ; FK `ticket_id` → `tickets`."""
@@ -1140,6 +1169,7 @@ class GraphHarness:
         self.approvals = MemoryApprovals(self.deadlines, clock=self.clock, users=self.auth_store.users,
                                          audit=self.audit, tickets=self.tickets)  # fmt: skip
         self.escalations = MemoryEscalations(self.tickets)
+        self.tickets.display_escalations = self.escalations
         self.risk_reviews = MemoryRiskReviews(self.tickets, self.audit, self.auth_store.users)
         self.tickets.reviews = self.risk_reviews
         self.lock = MemoryTicketLock(self.lock_timeout)

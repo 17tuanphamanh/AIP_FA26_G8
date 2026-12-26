@@ -43,7 +43,7 @@ AFTER_MAX = 512
 type Kind = Literal["approval_decided", "escalation_closed", "escalation_claimed", "escalation_raised"]
 type Result = Literal["approved", "rejected", "completed", "confirmed_denial", "reopened_as_new", "in_progress", "raised"]
 
-APPROVED_TEXT = "Yêu cầu của bạn đã được phê duyệt. Hệ thống đang thực hiện và sẽ báo kết quả cho bạn."
+APPROVED_TEXT = "Yêu cầu của bạn đã được phê duyệt. Hệ thống sẽ kiểm tra lại điều kiện trước khi thực hiện; xem trạng thái trong yêu cầu."
 REJECTED_TEXT = "Yêu cầu của bạn chưa được duyệt."
 NOTE_PREFIX = "Ghi chú của người duyệt:"  # như `domain.messages.rejection_text`
 CLOSED_TEXT: dict[str, str] = {

@@ -62,7 +62,11 @@ function Queue({ client }: { client: typeof reviews }) {
   const [notice, notify] = useState("");
   const query = useQuery({
     queryKey: ["risk-reviews", me.user_id, me.role, client !== reviews],
-    queryFn: () => client.list(), retry: false, gcTime: 0, refetchOnWindowFocus: false,
+    queryFn: () => client.list(), retry: false, gcTime: 0,
+    staleTime: 15_000, refetchOnWindowFocus: true, refetchOnReconnect: true,
+    refetchInterval: (q) => q.state.error instanceof ApiError && [401, 403, 404].includes(q.state.error.status)
+      ? false : 30_000,
+    refetchIntervalInBackground: false,
   });
   const action = useMutation({
     mutationFn: (send: () => Promise<Review | void>) => send(),

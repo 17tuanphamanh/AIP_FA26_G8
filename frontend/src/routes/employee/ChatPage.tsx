@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ApiError, PURGED_TEXT, errorMessage, isPurged } from "../../api/errors.ts";
 import {
@@ -7,6 +7,7 @@ import {
   confirmTicket,
   createTicket,
   getTicket,
+  MY_TICKETS_KEY,
   NOTE_MAX,
   replyTicket,
   REQUEST_TEXT_MAX,
@@ -15,6 +16,7 @@ import {
   withBusyRetry,
 } from "../../api/tickets.ts";
 import type { Accepted, ParentReplyIn, RequesterStop, TicketView } from "../../api/types.ts";
+import { AuthContext } from "../../auth/context.ts";
 import { Composer } from "../../components/Composer.tsx";
 import logoUrl from "../../assets/logo.svg";
 import { Conversation, USER_BUBBLE } from "../../components/Conversation.tsx";
@@ -29,6 +31,10 @@ import { ProgressStepper } from "./ProgressStepper.tsx";
 import { describeSendError, readNotices } from "./sendError.ts";
 import { REDACTED_NOTE, sessionTickets, titleOf, useSessionTickets } from "./sessionTickets.ts";
 import {
+  displayLabel,
+  unknownHandling,
+  UNKNOWN_HANDLING_LABEL,
+  isFinal,
   POLL_PROCESSING_MS,
   REQUESTER_STOP_LABEL,
   finalNoteOf,
@@ -58,14 +64,14 @@ export function ChatRoute() {
   return <ChatPage key={ticketId} ticketId={ticketId} />;
 }
 
-const stopOn = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 404 || isPurged(error));
+const stopOn = (error: unknown) => error instanceof ApiError && [401, 403, 404, 410].includes(error.status);
 /** Thân ticket sai hình dạng (api/tickets.ts `parseTicketView`): đang polling → giữ bản hợp lệ cũ + câu lỗi dữ liệu (Q-fe-46). */
 const badBody = (error: unknown): error is ApiError => error instanceof ApiError && error.code === "invalid_ticket_body";
 
 /** Sau 202 backend xử lý ở NỀN: lượt GET ngay sau đó có thể vẫn là bước cũ (vẫn `confirm`/`clarify`). Giữ khoá thao tác
  *  tới khi ticket đổi thật (hoặc quá `SETTLE_MAX_MS`) — không để bấm lần hai rồi nhận 409 "đã sang bước khác". */
 const SETTLE_MAX_MS = 30_000;
-const progressOf = (v: TicketView) => `${v.status}|${v.waiting_for}|${v.final_state}|${v.conversation.length}`;
+const progressOf = (v: TicketView) => `${v.status}|${v.waiting_for}|${v.final_state}|${v.conversation.length}|${v.settled}|${v.display_status}`;
 
 // B4EmpChat + B4EmpStates (đã tinh chỉnh KH 4.6): một cột 720 px; polling theo KH mục 5; ô nhập theo `waiting_for`.
 // Ticket cha nhiều ý (D-31, T20b — có `children_progress`): dải tiến độ dưới header (không phải tin nhắn), tin tổng hợp
@@ -74,6 +80,8 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const auth = useContext(AuthContext);
+  const userId = auth?.state.status === "signedIn" ? auth.state.me.user_id : undefined;
   const queryKey = useMemo(() => ["ticket", ticketId], [ticketId]);
   const settlingRef = useRef(false);
   const streamPhaseRef = useRef<StreamPhase>("off"); // SSE đang sống → polling chỉ còn là lưới an toàn thưa
@@ -90,7 +98,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
     },
     retry: false,
   });
-  const view = query.data;
+  const view = stopOn(query.error) ? undefined : query.data; // definitive denial/purge must not render cached conversation or old controls
   // Đồng hồ chờ duyệt hết hạn → tải lại ticket NGAY một lần (ApprovalClock gọi đúng một lần mỗi hạn); kết luận theo ticket.
   // Ghi lại hạn đã quá → ô nhập đổi "Đang chuyển kỹ thuật viên" tới khi ticket tải lại đổi bước / đổi hạn (ĐP soát 23d0f6a #5).
   const [expiredDeadline, setExpiredDeadline] = useState<string | null>(null);
@@ -111,9 +119,15 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   const savedBubble = savedRequest !== null && Array.from(savedRequest).length >= REQUEST_TEXT_MAX ? `${savedRequest}…` : savedRequest;
   const title = titleOf(mine ?? (savedRequest === null ? undefined : { request: savedRequest }));
 
+  const lifecycle = view ? `${view.status}|${view.waiting_for}|${view.final_state}|${view.settled}|${view.display_status}` : null;
   useEffect(() => {
     if (view) sessionTickets.setTone(ticketId, statusTone(view));
   }, [view, ticketId]);
+  useEffect(() => {
+    if (lifecycle !== null && userId) {
+      void queryClient.invalidateQueries({ queryKey: [...MY_TICKETS_KEY, userId], exact: true, refetchType: "active" });
+    }
+  }, [lifecycle, queryClient, userId]);
 
   const [notices, setNotices] = useState<string[]>(() => readNotices(location.state));
   const [draft, setDraft] = useState("");
@@ -134,7 +148,8 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   }, [settling]);
 
   // SSE tiến trình (chỉ khi server bật; 404/lỗi/ngắt quá 3 lần → tự về polling hiện có, không mất tin: tin chính thức luôn từ GET).
-  const streamActive = view !== undefined && !view.final_state && (!view.waiting_for || settling);
+  const humanReview = view?.display_status === "risk_review" || view?.display_status === "approval";
+  const streamActive = view !== undefined && !isFinal(view) && (Boolean(view.final_state) || settling || (!view.waiting_for && !humanReview));
   const stream = useTicketStream({ ticketId, active: streamActive, onSync: () => void queryClient.invalidateQueries({ queryKey }) });
   useEffect(() => {
     streamPhaseRef.current = stream.phase;
@@ -231,7 +246,10 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
     return (
       <section className="px-12 py-10 max-lg:px-4 max-lg:py-6">
         <h1 className="text-heading">
-          {e instanceof ApiError && e.status === 404 ? "Không tìm thấy yêu cầu này." : "Chưa tải được yêu cầu."}
+          {e instanceof ApiError && e.status === 404 ? "Không tìm thấy yêu cầu này."
+            : e instanceof ApiError && e.status === 403 ? "Bạn không còn quyền xem yêu cầu này."
+            : e instanceof ApiError && e.status === 401 ? "Phiên đăng nhập đã hết."
+            : "Chưa tải được yêu cầu."}
         </h1>
         <p className="mt-2 text-ink-2">{e instanceof ApiError && e.status === 404 ? "" : errorMessage(e instanceof ApiError ? e : null)}</p>
         <Link to="/chat" className="mt-4 inline-block font-semibold text-fpt-blue max-lg:inline-flex max-lg:min-h-11 max-lg:items-center">
@@ -243,16 +261,19 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
 
   const tone = statusTone(view);
   // Đang chờ backend nhận câu trả lời / xác nhận vừa gửi → không mở lại ô nhập, nút của bước cũ.
+  const finished = isFinal(view);
   const waiting = view.final_state || settling ? null : view.waiting_for;
   // Nhiều ý (D-31): form CHỈ cho tin tổng hợp round lớn nhất và CHỈ khi cha đang chờ trả lời; tin cũ chỉ đọc.
   const progress = progressItems(view.children_progress, messages);
   const activeRound = waiting === "reply" ? latestRound(messages) : null;
   const stop = requesterStopOf(view, messages); // người gửi tự hủy / để hết hạn — khác "Bị từ chối" của IT hay chính sách
-  const pillLabel = progress
+  const projected = unknownHandling(view) ? UNKNOWN_HANDLING_LABEL
+    : view.display_status === "processing" && !view.final_state ? undefined : displayLabel(view.display_status);
+  const pillLabel = projected ?? (progress
     ? parentStatusLabel(view, progress)
     : stop
       ? REQUESTER_STOP_LABEL[stop]
-      : statusLabel(view.final_state ?? view.status);
+      : statusLabel(view.final_state ?? view.status));
   // N-TB P5 (sửa ĐP 27/10 00:05): "Chờ IT duyệt · còn mm:ss" CHỈ khi waiting_for = approval; độ lệch từ `server_now` đo lúc
   // nhận (`dataUpdatedAt`); ticket cha: `deadline` của cha như server trả.
   const deadline = clockDeadline(view, waiting);
@@ -269,7 +290,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   const latest = messages.at(-1);
   const explicitChoice = waiting === "clarify" && latest?.role === "assistant" && latest.kind === "question"
     ? parseRequesterChoice(latest.text, latest.origin) : null;
-  const followUp = Boolean(view.final_state) && view.can_follow_up === true; // Q13b: ô "Hỏi tiếp" trên ticket đã kết thúc
+  const followUp = finished && view.can_follow_up === true; // Q13b: ô "Hỏi tiếp" trên ticket đã kết thúc
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -361,7 +382,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
         </div>
       </div>
 
-      {view.final_state && !followUp ? null : (
+      {finished && !followUp ? null : (
         <div className="relative flex shrink-0 justify-center bg-white px-6 pb-4 max-lg:px-3 max-lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
           <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-linear-to-t from-white to-white/0" />
           <div className="flex w-full max-w-(--chat-width) flex-col gap-2">
@@ -402,8 +423,9 @@ export const FOLLOW_UP_LABEL = "Hỏi tiếp về yêu cầu này";
  *  chưa đóng mà không chờ gì của người dùng (chờ các ý — D-77) → câu của cha, không nhãn trạng thái ticket thường (Q6 c2). */
 function composerFor(view: TicketView, waiting: TicketView["waiting_for"], settling: boolean, approvalExpired = false, parent = false) {
   if (settling) return { enabled: false, label: "Tin nhắn", placeholder: `${SENT_NOTE}…` };
+  if (view.final_state && !isFinal(view)) return { enabled: false, label: "Tin nhắn", placeholder: "Đang cập nhật kết quả…" };
   // Q13b (D-79): ticket đã kết thúc mà backend cho hỏi tiếp → ô nhập mở, gửi = tạo ticket MỚI (mang gợi ý loại việc, không mang chữ cũ).
-  if (view.final_state && view.can_follow_up === true) {
+  if (isFinal(view) && view.can_follow_up === true) {
     return { enabled: true, label: FOLLOW_UP_LABEL, placeholder: "Hỏi tiếp, ví dụ: vẫn chưa được, hoặc hỏi thêm về việc này…" };
   }
   if (waiting === "clarify") return { enabled: true, label: "Trả lời", placeholder: "Trả lời câu hỏi ở trên…" };
@@ -411,6 +433,7 @@ function composerFor(view: TicketView, waiting: TicketView["waiting_for"], settl
   if (waiting === "confirm") return { enabled: true, label: "Ghi chú nếu chưa ổn", placeholder: "Chưa ổn? Ghi bạn đã thử gì, lỗi còn thế nào rồi bấm Chưa ổn…" };
   if (waiting === "approval") return { enabled: false, label: "Tin nhắn", placeholder: approvalExpired ? "Đang chuyển kỹ thuật viên" : "Đang chờ IT duyệt" };
   if (waiting === "reply") return { enabled: false, label: "Tin nhắn", placeholder: "Phản hồi trong khung ở trên" };
+  if (waiting === "risk_review" || view.display_status === "risk_review") return { enabled: false, label: "Tin nhắn", placeholder: "Chờ IT xác minh dữ kiện" };
   return { enabled: false, label: "Tin nhắn", placeholder: `${parent && !view.final_state ? PARENT_PROCESSING : statusLabel(view.status)}…` };
 }
 
@@ -443,7 +466,7 @@ function TurnAvatar({ busy }: { busy: boolean }) {
 }
 
 function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShown, clock, streamShown, onConfirm }: ActionPanelProps) {
-  if (view.final_state) {
+  if (isFinal(view)) {
     return (
       <div className="flex flex-col items-start gap-3 rounded-group border border-line bg-group p-5 motion-safe:animate-rise-in" data-testid="final-note">
         <p>{parent ? PARENT_FINAL_NOTE : finalNoteOf(view, stop)}</p>
@@ -487,7 +510,7 @@ function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShow
       </div>
     );
   }
-  if (waiting === "approval") {
+  if (waiting === "approval" || view.display_status === "approval") {
     // Có hạn → đồng hồ (N-TB P5); không có hạn / hạn hỏng → nhãn tĩnh như cũ.
     return (
       <div className="ml-10 flex items-start rounded-group border-l-3 border-l-fpt-orange bg-orange-bg py-4 pr-5 pl-4.5 motion-safe:animate-rise-in">
@@ -496,6 +519,13 @@ function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShow
           <p>Yêu cầu cần IT duyệt trước khi thực hiện.</p>
           <span className="text-label font-normal text-ink-2">Bạn có thể rời trang — kết quả sẽ hiện trong cuộc trò chuyện này.</span>
         </div>
+      </div>
+    );
+  }
+  if (waiting === "risk_review" || view.display_status === "risk_review") {
+    return (
+      <div role="status" className="ml-10 rounded-group border border-line bg-group p-4 text-secondary">
+        IT đang xác minh dữ kiện để xác định cách xử lý phù hợp. Bạn chưa cần thao tác.
       </div>
     );
   }
@@ -521,7 +551,7 @@ function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShow
           <span className="size-1.5 rounded-full bg-fpt-blue/70 motion-safe:animate-bounce motion-safe:[animation-delay:150ms]" />
           <span className="size-1.5 rounded-full bg-fpt-blue/40 motion-safe:animate-bounce motion-safe:[animation-delay:300ms]" />
         </span>
-        <span className="shimmer-text font-semibold">{settling ? SENT_NOTE : parent ? PARENT_PROCESSING : statusLabel(view.status)}…</span>{" "}
+        <span className="shimmer-text font-semibold">{settling ? SENT_NOTE : view.final_state && !isFinal(view) ? "Đang cập nhật kết quả" : parent ? PARENT_PROCESSING : statusLabel(view.status)}…</span>{" "}
         <span className="text-ink-2">Bạn không cần làm gì.</span>
       </p>
     </div>

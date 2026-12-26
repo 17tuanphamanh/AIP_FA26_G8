@@ -17,7 +17,7 @@ import type {
 import type { Message } from "../../components/messages.ts";
 import { ownEntry } from "../../lib/lookup.ts";
 import { hasVisibleText } from "../../lib/visibleText.ts";
-import { REQUESTER_STOP_LABEL, statusLabel, type Tone } from "./status.ts";
+import { displayLabel, displayTone, REQUESTER_STOP_LABEL, statusLabel, type Tone } from "./status.ts";
 
 // ---------------------------------------------------------------- dải tiến độ (P1 §8.3 — không phải tin nhắn)
 
@@ -47,7 +47,9 @@ export const UNKNOWN_OUTCOME_LABEL = "Đã kết thúc";
 const has = <T extends string>(table: Readonly<Record<T, string>>, key: string | null): key is T =>
   key !== null && Object.prototype.hasOwnProperty.call(table, key);
 
-export function progressLabel(p: Pick<ProgressView, "progress" | "outcome" | "stop">): string {
+export function progressLabel(p: Pick<ProgressView, "progress" | "outcome" | "stop" | "display_status">): string {
+  const projected = p.progress === "ready" ? undefined : displayLabel(p.display_status);
+  if (projected) return projected;
   if (p.progress === "closed" && p.outcome === "rejected" && p.stop) return REQUESTER_STOP_LABEL[p.stop];
   if (p.progress === "closed") return has(OUTCOME_LABEL, p.outcome) ? OUTCOME_LABEL[p.outcome] : UNKNOWN_OUTCOME_LABEL;
   return has(PROGRESS_LABEL, p.progress) ? PROGRESS_LABEL[p.progress] : UNKNOWN_PROGRESS_LABEL;
@@ -55,7 +57,9 @@ export function progressLabel(p: Pick<ProgressView, "progress" | "outcome" | "st
 
 /** Màu chấm theo KH mục 5: cam = chờ con người (IT duyệt / bạn phản hồi), xanh lá = xong, xám = đã kết thúc khác (chuyển /
  *  không duyệt / outcome lạ). */
-export function progressTone(p: Pick<ProgressView, "progress" | "outcome">): Tone {
+export function progressTone(p: Pick<ProgressView, "progress" | "outcome" | "display_status">): Tone {
+  const projected = p.progress === "ready" ? undefined : displayTone(p.display_status);
+  if (projected) return projected;
   if (p.progress === "pending_approval" || p.progress === "needs_user") return "waiting";
   if (p.progress === "closed") return p.outcome === "resolved" ? "done" : "closed";
   return "processing";

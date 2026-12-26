@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { NavLink, useMatch, useNavigate } from "react-router";
-import { hideTicket, myTicketsQuery } from "../api/tickets.ts";
+import { hideTicket, myTicketsQuery, MY_TICKETS_KEY } from "../api/tickets.ts";
+import { ApiError } from "../api/errors.ts";
 import type { Me, TicketListItem } from "../api/types.ts";
 import fptLogoUrl from "../assets/fpt-university-logo.png";
 import logoUrl from "../assets/logo.svg";
@@ -36,15 +37,15 @@ const DOT: Record<Tone, string> = {
   closed: "bg-ink-3",
 };
 
-// "Gần đây" (P3) = ticket vừa tạo trong phiên (bộ nhớ, KH 4.6) ghép với `GET /api/tickets` tải MỘT lần (sống qua F5 / đăng
+// "Gần đây" (P3) = ticket vừa tạo trong phiên (bộ nhớ, KH 4.6) ghép với `GET /api/tickets` cập nhật theo nhịp và khi đổi bước (sống qua F5 / đăng
 // nhập lại; khoá theo `user_id`). API lỗi → chỉ ticket trong phiên, không báo lỗi (thanh bên không chặn trang). Không lưu
-// danh sách xuống Storage. Chấm: cam chờ bạn/IT, xanh lá xong, xám đã chuyển/dừng, xanh FPT đang chạy (chỉ ticket phiên).
+// danh sách xuống Storage. Chấm: cam chờ bạn/IT, xanh lá xong, xám đã chuyển/dừng, xanh FPT đang chạy.
 //
 // Menu ⋯ từng mục (người kiểm thử yêu cầu, ĐP duyệt 08/11): "Mở ở cửa sổ mới" (cửa sổ riêng, vẫn đăng nhập nhờ cookie refresh +
 // Web Locks/BroadcastChannel ở api/http.ts) và "Xóa" = ẨN khỏi "Gần đây" của chính người đó (`POST /api/tickets/{id}/hide` — không
 // xoá dữ liệu, mở bằng link vẫn đọc được). Xóa: mục mất ngay (tập "đang ẩn" của sessionTickets), đang ở /chat/<mã đó> → /chat ngay;
 // API xong → bỏ khỏi cache + bộ nhớ phiên; API lỗi → mục về đúng chỗ cũ + dòng trạng thái. Không hộp xác nhận.
-// Giới hạn: cửa sổ/tab khác đang mở không tự cập nhật (phải F5); chưa có "bỏ ẩn".
+// Giới hạn: cập nhật tab khác theo nhịp hoặc khi focus; chưa có "bỏ ẩn".
 const OPEN_FEATURES = "noopener,noreferrer,popup";
 const HIDE_FAILED = "Chưa xóa được, thử lại";
 const HIDE_FAILED_MS = 6000;
@@ -59,8 +60,22 @@ function RecentTickets({ me }: { me: Me }) {
   const openId = useMatch(`${CHAT_NAV.to}/:ticketId`)?.params.ticketId;
   const [failed, setFailed] = useState(0); // >0 = đang hiện câu lỗi (đổi số để hẹn giờ lại mỗi lần lỗi)
   const listQuery = myTicketsQuery(me.user_id);
-  const fromApi = useQuery({ ...listQuery, enabled: hasPerm(me, "ticket:read:own") }).data;
-  const tickets = recentTickets(session, fromApi ?? [], hidden);
+  const allowed = hasPerm(me, "ticket:read:own");
+  const recent = useQuery({ ...listQuery, enabled: allowed });
+  // After a successful list read, a definitive refusal/purge hides stale results and session titles.
+  // A legacy first load with missing route still has the existing local-only fallback.
+  const denied = !allowed || (recent.error instanceof ApiError && (
+    [401, 403].includes(recent.error.status) || (recent.data !== undefined && [404, 410].includes(recent.error.status))
+  ));
+  const tickets = denied ? [] : recentTickets(session, recent.data ?? [], hidden);
+  const sessionIds = session.map((t) => t.ticket_id).join("|");
+  const previousIds = useRef(sessionIds);
+  useEffect(() => {
+    if (previousIds.current === sessionIds) return;
+    previousIds.current = sessionIds;
+    if (hasPerm(me, "ticket:read:own"))
+      void queryClient.invalidateQueries({ queryKey: [...MY_TICKETS_KEY, me.user_id], exact: true, refetchType: "active" });
+  }, [sessionIds, me, queryClient]);
 
   useEffect(() => {
     if (!failed) return;
@@ -84,6 +99,7 @@ function RecentTickets({ me }: { me: Me }) {
     );
   }
 
+  if (denied) return <p className="px-3 py-1 text-label font-normal text-ink-2">Không thể xem danh sách yêu cầu.</p>;
   const notice = failed ? (
     <p role="status" className="px-3 py-1 text-label font-normal text-danger-ink">
       {HIDE_FAILED}

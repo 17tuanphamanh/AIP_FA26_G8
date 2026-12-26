@@ -51,7 +51,8 @@ export function parseChildrenProgress(raw: unknown, ticketId: string): ChildProg
       seen.has(id) ||
       typeof entry.title !== "string" ||
       typeof entry.progress !== "string" ||
-      !(entry.outcome === null || typeof entry.outcome === "string")
+      !(entry.outcome === null || typeof entry.outcome === "string") ||
+      (entry.display_status !== undefined && !strOrNull(entry.display_status))
     ) {
       throw badBody();
     }
@@ -88,6 +89,8 @@ export function parseDigest(raw: unknown, ticketId: string): void {
 export function parseTicketView(body: unknown, requestedId: string): TicketView {
   if (!isRecord(body) || body.ticket_id !== requestedId) throw badBody();
   parseChildrenProgress(body.children_progress, requestedId);
+  if (body.settled !== undefined && body.settled !== null && typeof body.settled !== "boolean") throw badBody();
+  if (body.display_status !== undefined && !strOrNull(body.display_status)) throw badBody();
   if (Array.isArray(body.conversation)) {
     const rounds = new Set<unknown>();
     for (const m of body.conversation) {
@@ -117,6 +120,8 @@ function isListItem(v: unknown): v is TicketListItem {
     strOrNull(v.request_text) &&
     strOrNull(v.final_state) &&
     strOrNull(v.exit_code) &&
+    (v.settled === undefined || v.settled === null || typeof v.settled === "boolean") &&
+    (v.display_status === undefined || strOrNull(v.display_status)) &&
     isIsoWithZone(v.created_at) &&
     (v.closed_at === null || isIsoWithZone(v.closed_at))
   );
@@ -134,16 +139,24 @@ export async function listMyTickets(limit: number = MY_TICKETS_LIMIT): Promise<T
   return parseTicketList((await api.request<unknown>(`/api/tickets?limit=${limit}`)).data);
 }
 
-/** Khoá theo `user_id`: đổi người là query khác (không bao giờ thấy danh sách người trước). Tải MỘT lần mỗi lần mở trang
- *  (không polling, không tải lại khi đổi tab/mạng về); lỗi không thử lại. Ticket vừa tạo hiện qua bộ nhớ phiên. */
+/** Khoá theo `user_id`: đổi người là query khác (không bao giờ thấy danh sách người trước). Đọc lại khi tạo ticket/đổi bước, khi tab/mạng hoạt động lại,
+ *  và nhịp chậm chỉ khi trang hiện. Ticket mới vẫn hiện tức thì qua bộ nhớ phiên. */
+export const MY_TICKETS_REFRESH_MS = 30_000;
+export const MY_TICKETS_IDLE_REFRESH_MS = 60_000;
+export const MY_TICKETS_KEY = ["tickets", "mine"] as const;
 export const myTicketsQuery = (userId: string) =>
   queryOptions({
-    queryKey: ["tickets", "mine", userId] as const,
+    queryKey: [...MY_TICKETS_KEY, userId] as const,
     queryFn: () => listMyTickets(),
     retry: false,
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
+    staleTime: MY_TICKETS_REFRESH_MS,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    refetchInterval: (q) => q.state.error instanceof ApiError && [401, 403].includes(q.state.error.status)
+      ? false : q.state.data?.some((t) => !t.final_state || t.settled === false ||
+        t.display_status === "it_waiting" || t.display_status === "it_processing")
+        ? MY_TICKETS_REFRESH_MS : MY_TICKETS_IDLE_REFRESH_MS,
+    refetchIntervalInBackground: false,
   });
 
 /** P3 menu ⋯ "Xóa": ẨN ticket khỏi "Gần đây" của chính người đang đăng nhập (204; gọi lại vẫn 204). Không xoá dữ liệu — mở bằng

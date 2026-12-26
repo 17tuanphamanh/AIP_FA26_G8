@@ -49,6 +49,7 @@ from app.domain.dedup import OpenCandidate
 from app.domain.final import FinalSummary
 from app.domain.risk_review import ACTIVE_REVIEW_STATUSES
 from app.domain.session_memory import FollowUpSource
+from app.domain.ticket_display import DisplayRow
 
 _TICKETS: Table = Ticket.__table__  # type: ignore[assignment]
 _TURNS: Table = Turn.__table__  # type: ignore[assignment]
@@ -125,6 +126,32 @@ _OPEN_CANDIDATES = text(
     "FROM tickets t WHERE t.requester_id = :requester AND t.created_at >= :since AND t.is_parent = false "
     "AND (t.final_state IS NULL OR (t.final_state = 'S_ESCALATED' AND t.close_reason IS NULL))"
 )
+# Read projection for a bounded list of owned roots and their direct children (one DB statement).
+_DISPLAY_ROWS = text("""
+    SELECT t.ticket_id, t.parent_ticket_id, t.is_parent, t.final_state, t.exit_code, t.close_reason, t.closed_at,
+           EXISTS (SELECT 1 FROM turns u WHERE u.ticket_id=t.ticket_id AND u.ended_at IS NULL) AS open_turn,
+           a.to_status AS last_status, a.event AS last_event,
+           EXISTS (SELECT 1 FROM approvals p WHERE p.ticket_id=t.ticket_id AND p.status='pending') AS pending_approval,
+           EXISTS (SELECT 1 FROM risk_reviews v WHERE v.ticket_id=t.ticket_id AND v.status IN ('open','claimed')) AS pending_review,
+           CASE WHEN e.escalation_id IS NULL THEN NULL WHEN e.closed_at IS NOT NULL THEN 'closed'
+                WHEN e.assigned_at IS NOT NULL THEN 'claimed' WHEN e.tier=3 THEN 'raised' ELSE 'waiting' END AS handling_stage,
+           e.close_result AS handling_result, a.consent_stop
+    FROM tickets t
+    LEFT JOIN LATERAL (
+        SELECT l.to_status, l.event,
+               CASE WHEN l.step='B20' AND l.event='closed' THEN l.detail->>'consent_stop' END AS consent_stop
+        FROM audit_logs l WHERE l.ticket_id=t.ticket_id AND l.to_status IS NOT NULL AND l.event<>'late_event'
+        ORDER BY l.created_at DESC, l.log_id DESC LIMIT 1
+    ) a ON true
+    LEFT JOIN LATERAL (
+        SELECT q.escalation_id,q.closed_at,q.assigned_at,q.tier,q.close_result
+        FROM escalations q WHERE q.ticket_id=t.ticket_id ORDER BY q.created_at DESC,q.escalation_id DESC LIMIT 1
+    ) e ON true
+    WHERE t.ticket_id=ANY(:roots) OR EXISTS (
+        SELECT 1 FROM tickets p
+        WHERE p.ticket_id=ANY(:roots) AND t.parent_ticket_id=p.ticket_id AND t.requester_id=p.requester_id
+    )
+""")
 _STARTED = text("SELECT result_ref FROM side_effects WHERE ticket_id = :parent AND kind = 'child_submit'")
 STARTED_PREFIX = "started:"  # `result_ref` của `child_submit` (`graph.children._started`)
 CREATE_ROUTE = "/api/tickets"  # `security_events.route` của sự kiện ghi lúc tạo ticket
@@ -198,6 +225,14 @@ class SqlTicketStore:
         async with self._engine.connect() as conn:
             rows = (await conn.execute(stmt)).all()
         return [_ticket_row(r._mapping) for r in rows]
+
+    async def display_rows(self, root_ids: Sequence[str]) -> list[DisplayRow]:
+        """Caller supplies only already authorized IDs; no per-ticket checkpoint or user text."""
+        if not root_ids:
+            return []
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(_DISPLAY_ROWS, {"roots": list(root_ids)})).mappings().all()
+        return [DisplayRow(**dict(row)) for row in rows]
 
     async def hide(self, user_id: str, ticket_id: str, at: datetime) -> None:
         """P3 menu ⋯ "Xóa": ẩn `ticket_id` khỏi "Gần đây" của `user_id`. Idempotent — `ON CONFLICT DO NOTHING` (lần sau không đổi

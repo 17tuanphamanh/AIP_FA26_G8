@@ -1,6 +1,7 @@
 // Trạng thái ticket cho NHÂN VIÊN (KH mục 5, 4.2): nhãn thường, KHÔNG BAO GIỜ hiện mã `S_*`; E0 (`S_BLOCKED`) chỉ câu
 // trung tính, không chữ nào gợi ý đã phát hiện tấn công [Chốt 7.1]. 14 trạng thái: backend/app/domain/states.py. 4 trạng thái
 // kết thúc đổi theo bảng từ ngữ ĐP 26/10 23:10 (NGU-1: "Đã giải quyết", "Đã chuyển kỹ thuật viên", "Chờ IT duyệt", "Bị từ chối").
+import type { DisplayStatus } from "../../api/contracts-tam.ts";
 import type { HandlingView, RequesterStop, TicketView } from "../../api/types.ts";
 import type { Message } from "../../components/messages.ts";
 import { ownEntry } from "../../lib/lookup.ts";
@@ -27,6 +28,46 @@ export const UNKNOWN_STATUS_LABEL = "Đang xử lý yêu cầu";
 
 export function statusLabel(status: string | null | undefined): string {
   return (status && ownEntry(STATUS_LABEL, status, "")) || UNKNOWN_STATUS_LABEL;
+}
+
+export const DISPLAY_LABEL: Readonly<Record<DisplayStatus, string>> = {
+  processing: "Đang cập nhật yêu cầu",
+  clarification: "Cần bạn bổ sung thông tin",
+  requester_confirmation: "Chờ bạn xác nhận thao tác",
+  approval: "Chờ IT duyệt",
+  risk_review: "Chờ IT xác minh dữ kiện",
+  result_confirmation: "Chờ bạn xác nhận kết quả",
+  reply: "Cần bạn phản hồi",
+  it_waiting: "Chờ kỹ thuật viên",
+  it_processing: "IT đang xử lý",
+  it_completed: "IT đã xử lý xong",
+  it_closed: "IT đã kết thúc xem xét",
+  resolved: "Đã giải quyết",
+  auto_closed: "Đã đóng do hết thời gian xác nhận",
+  policy_denied: "Không được phép theo chính sách",
+  rejected: "Bị từ chối",
+  cancelled: "Bạn đã hủy yêu cầu",
+  expired: "Đã hết thời gian xác nhận",
+  blocked: "Yêu cầu này không thể xử lý tự động",
+  mixed: "Các ý đã có kết quả",
+};
+const WAITING_PHASES = new Set<DisplayStatus>([
+  "clarification", "requester_confirmation", "approval", "risk_review", "result_confirmation", "reply", "it_waiting", "it_processing",
+]);
+const DONE_PHASES = new Set<DisplayStatus>(["resolved", "auto_closed", "it_completed"]);
+export function displayTone(status: DisplayStatus | null | undefined): Tone | undefined {
+  if (!status || !Object.hasOwn(DISPLAY_LABEL, status)) return undefined;
+  return status === "processing" ? "processing" : WAITING_PHASES.has(status) ? "waiting" : DONE_PHASES.has(status) ? "done" : "closed";
+}
+export function displayLabel(status: DisplayStatus | null | undefined): string | undefined {
+  return status && Object.hasOwn(DISPLAY_LABEL, status) ? DISPLAY_LABEL[status] : undefined;
+}
+export const UNKNOWN_HANDLING_LABEL = "Chưa cập nhật tiến độ IT";
+export function unknownHandling(view: Pick<TicketView, "final_state" | "exit_code" | "settled" | "display_status">): boolean {
+  return view.settled === true && view.display_status === null && (view.final_state === "S_ESCALATED" || view.exit_code === "E0");
+}
+export function isFinal(view: Pick<TicketView, "final_state" | "settled">): boolean {
+  return Boolean(view.final_state) && view.settled !== false;
 }
 
 /** Câu dưới hội thoại khi ticket đã kết thúc (B4EmpStates). Nhãn nào không có ở đây → dùng `statusLabel`. */
@@ -101,14 +142,23 @@ export function handlingText(h: HandlingView): string {
 /** Câu ở khối kết thúc của ticket lá (ticket cha dùng câu riêng). D-99: ticket đã chuyển IT mà có `handling` → câu theo bước xử lý.
  *  `stop`: kết quả `requesterStopOf` — người gửi tự dừng thì không nói "không được duyệt". */
 export function finalNoteOf(
-  view: Pick<TicketView, "final_state" | "close_reason"> & { exit_code?: string | null; handling?: HandlingView[] | null },
+  view: Pick<TicketView, "final_state" | "close_reason"> & { exit_code?: string | null; handling?: HandlingView[] | null; display_status?: TicketView["display_status"]; settled?: TicketView["settled"] },
   stop?: RequesterStop,
 ): string {
   const state = view.final_state ?? "";
+  if (state === "S_RESOLVED" && view.close_reason === "resolved_auto_timeout_48h") return "Đã đóng do hết thời gian xác nhận; bạn chưa xác nhận kết quả.";
   if (state === "S_REJECTED" && stop) return REQUESTER_STOP_NOTE[stop];
+  if (state === "S_REJECTED" && view.close_reason == null && view.exit_code == null) {
+    if (view.display_status === "cancelled") return REQUESTER_STOP_NOTE.requester_cancelled;
+    if (view.display_status === "expired") return REQUESTER_STOP_NOTE.requester_expired;
+  }
   const e0 = state === "S_BLOCKED" && view.exit_code === "E0";
   const last = state === "S_ESCALATED" || e0 ? view.handling?.at(-1) : undefined; // E0 cũng là một ca của bộ phận IT
   if (last) return handlingText(last);
+  if (unknownHandling({ ...view, exit_code: view.exit_code ?? null })) return "Hệ thống tự động không xử lý tiếp; chưa có thông tin tiến độ IT.";
+  if (view.display_status === "it_completed") return HANDLING_TEXT.completed;
+  if (view.display_status === "it_closed") return L2_CLOSED_NOTE;
+  if (view.display_status === "it_processing") return "Bộ phận IT đang xử lý yêu cầu này.";
   if (state === "S_ESCALATED" && view.close_reason != null && L2_CLOSE_REASONS.has(view.close_reason)) return L2_CLOSED_NOTE;
   if (e0) return BLOCKED_E0_NOTE;
   if (state === "S_REJECTED" && view.close_reason === "rejected_by_policy") return POLICY_REJECTED_NOTE;
@@ -122,7 +172,10 @@ const handlingOpen = (view: { handling?: HandlingView[] | null }): boolean => !!
 /** Màu chấm (KH mục 5): cam = chờ con người, xanh lá = xong, xám = đã chuyển / không xử lý, xanh FPT = đang chạy. */
 export type Tone = "processing" | "waiting" | "done" | "closed";
 
-export function statusTone(view: Pick<TicketView, "final_state" | "waiting_for"> | undefined): Tone {
+export function statusTone(view: Pick<TicketView, "final_state" | "waiting_for" | "settled" | "display_status"> | undefined): Tone {
+  if (view?.final_state && !isFinal(view)) return "processing";
+  const projected = displayTone(view?.display_status);
+  if (projected) return projected;
   if (view?.final_state) return view.final_state === "S_RESOLVED" ? "done" : "closed";
   if (view?.waiting_for) return "waiting";
   return "processing";
@@ -131,10 +184,21 @@ export function statusTone(view: Pick<TicketView, "final_state" | "waiting_for">
 export const POLL_PROCESSING_MS = 2_000;
 export const POLL_WAITING_MS = 10_000;
 
-/** Nhịp polling [Chốt P10 §3.1]: 2 s khi đang xử lý, 10 s khi chờ người (`waiting_for ≠ null`), DỪNG khi có `final_state`. */
+/** Nhịp polling [Chốt P10 §3.1]: 2 s khi đang xử lý, 10 s khi chờ người (`waiting_for ≠ null`), dừng khi kết quả cuối đã ghi xong và IT không còn xử lý. */
 export function pollDelay(
-  view: (Pick<TicketView, "final_state" | "waiting_for"> & { handling?: HandlingView[] | null }) | undefined,
+  view: (Pick<TicketView, "final_state" | "waiting_for"> & Partial<Pick<TicketView, "settled" | "closed_at" | "server_now" | "exit_code" | "display_status">> & { handling?: HandlingView[] | null }) | undefined,
 ): number | false {
-  if (view?.final_state) return handlingOpen(view) ? POLL_HANDLING_MS : false;
-  return view?.waiting_for ? POLL_WAITING_MS : POLL_PROCESSING_MS;
+  if (view?.final_state) {
+    if (!isFinal(view)) return POLL_PROCESSING_MS;
+    if (handlingOpen(view) || view.display_status === "it_waiting" || view.display_status === "it_processing") return POLL_HANDLING_MS;
+    // Escalation row/reply can briefly be absent due a retryable read failure. Only recent closures
+    // get a bounded fast recovery; old cases refresh on focus/reconnect rather than polling forever.
+    const expectsHandling = view.final_state === "S_ESCALATED" || view.exit_code === "E0";
+    const closed = Date.parse(view.closed_at ?? "");
+    const now = Date.parse(view.server_now ?? "");
+    if (expectsHandling && view.handling == null && Number.isFinite(closed) && Number.isFinite(now) &&
+        now >= closed && now - closed < 120_000) return 5_000;
+    return false;
+  }
+  return view?.waiting_for || view?.display_status === "risk_review" || view?.display_status === "approval" ? POLL_WAITING_MS : POLL_PROCESSING_MS;
 }

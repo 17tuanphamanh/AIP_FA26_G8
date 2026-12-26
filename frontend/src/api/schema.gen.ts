@@ -1020,6 +1020,8 @@ export interface components {
             /** Fact Keys */
             fact_keys: string[];
         };
+        /** @enum {string} */
+        DisplayStatus: "processing" | "clarification" | "requester_confirmation" | "approval" | "risk_review" | "result_confirmation" | "reply" | "it_waiting" | "it_processing" | "it_completed" | "it_closed" | "resolved" | "auto_closed" | "policy_denied" | "rejected" | "cancelled" | "expired" | "blocked" | "mixed";
         /** E1Split */
         E1Split: {
             /** Total */
@@ -1831,6 +1833,9 @@ export interface components {
             created_at: string;
             /** Closed At */
             closed_at: string | null;
+            display_status?: components["schemas"]["DisplayStatus"] | null;
+            /** Settled */
+            settled?: boolean | null;
         };
         /** TicketTrace */
         TicketTrace: {
@@ -1892,6 +1897,9 @@ export interface components {
             can_follow_up: boolean;
             /** Handling */
             handling?: components["schemas"]["HandlingView"][] | null;
+            /** Settled */
+            settled?: boolean | null;
+            display_status?: components["schemas"]["DisplayStatus"] | null;
         };
         /** TraceChild */
         TraceChild: {
@@ -1989,7 +1997,7 @@ export interface components {
             n: number;
         };
         /** @enum {string} */
-        WaitingFor: "clarify" | "approval" | "confirm" | "reply";
+        WaitingFor: "clarify" | "approval" | "confirm" | "reply" | "risk_review";
         /** WeightedCount */
         WeightedCount: {
             /** Den */

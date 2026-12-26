@@ -167,7 +167,7 @@ describe("t78: handler nhiều ý — chỉ id tkt-demo-multi-, kiểm thân ch�
       role: "assistant",
       kind: "digest",
       round: 3,
-      text: "Đã xong 1/3 yêu cầu; phần còn lại đã chuyển kỹ thuật viên.",
+      text: "Đã xong 1/3 yêu cầu; có yêu cầu đã chuyển kỹ thuật viên và có yêu cầu không được thực hiện.",
       items: [],
     });
     expect(parseTicketView(closed, ID)).toBe(closed);
@@ -204,8 +204,8 @@ describe("t78: handler nhiều ý — chỉ id tkt-demo-multi-, kiểm thân ch�
     expect(awaitingFields({ "p-2": { answer: "a" }, "p-1": { confirmed: true } }, { "p-1": "confirm", "p-2": "answer" })).toStrictEqual([]);
     expect(awaitingFields({ "p-10": { confirmed: true } }, { "p-1": "confirm", "p-2": "answer" })).toStrictEqual(["body.items.p-1", "body.items.p-10", "body.items.p-2"]);
     expect(summaryText(["resolved", "resolved"])).toBe("Cả 2 yêu cầu đã hoàn tất.");
-    expect(summaryText(["resolved", "rejected", "resolved"])).toBe("Đã xong 2/3 yêu cầu; có yêu cầu không được duyệt.");
-    expect(summaryText(["escalated", "rejected"])).toBe("Các yêu cầu không xử lý tự động được (chuyển kỹ thuật viên hoặc không được duyệt).");
+    expect(summaryText(["resolved", "rejected", "resolved"])).toBe("Đã xong 2/3 yêu cầu; có yêu cầu không được thực hiện.");
+    expect(summaryText(["escalated", "rejected"])).toBe("Các yêu cầu không xử lý tự động được (chuyển kỹ thuật viên hoặc không được thực hiện).");
     expect(aggregate(["resolved", "resolved", "resolved"])).toBe("S_RESOLVED");
     expect(aggregate(["resolved", "escalated", "rejected"])).toBe("S_RESOLVED");
     expect(aggregate(["escalated", "escalated"])).toBe("S_ESCALATED");

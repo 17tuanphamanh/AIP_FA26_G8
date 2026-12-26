@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { HandlingView } from "../../api/types.ts";
 import {
   BLOCKED_E0_NOTE,
+  displayLabel,
+  displayTone,
+  POLL_HANDLING_MS,
   FINAL_NOTE,
   finalNoteOf,
   HANDLING_TEXT,
@@ -24,7 +27,7 @@ const ALL_STATES = [
   "S_PENDING_APPROVAL", "S_EXECUTING", "S_CONFIRMING", "S_ESCALATED", "S_RESOLVED", "S_REJECTED", "S_BLOCKED",
 ];
 const FINAL = ["S_RESOLVED", "S_ESCALATED", "S_REJECTED", "S_BLOCKED"];
-const WAITING_FOR = ["clarify", "approval", "confirm", "reply"] as const;
+const WAITING_FOR = ["clarify", "approval", "confirm", "reply", "risk_review"] as const;
 
 describe("trạng thái ticket (nhân viên)", () => {
   it("t18: đủ nhãn cho 14 trạng thái; không nhãn / câu kết thúc nào chứa \"S_\"; trạng thái lạ không lộ mã", () => {
@@ -106,4 +109,25 @@ describe("t122: statusLabel — '__proto__' / 'constructor' / 'toString' → câ
     for (const status of ["__proto__", "constructor", "toString"]) expect(statusLabel(status)).toBe(UNKNOWN_STATUS_LABEL);
     expect(statusLabel("S_RESOLVED")).toBe("Đã giải quyết"); // N-NGU (NGU-1): nhãn theo bảng
   });
+});
+
+it("business projection: unsettled terminal keeps polling; IT result and risk review have separate meanings", () => {
+  const base = { final_state: "S_ESCALATED", waiting_for: null } as const;
+  expect(pollDelay({ ...base, settled: false })).toBe(POLL_PROCESSING_MS);
+  expect(pollDelay({ ...base, settled: true, display_status: "it_waiting" })).toBe(POLL_HANDLING_MS);
+  expect(pollDelay({ ...base, settled: true, display_status: "it_completed" })).toBe(false);
+  expect(displayTone("it_completed")).toBe("done");
+  expect(displayTone("it_closed")).toBe("closed");
+  expect(pollDelay({ final_state: null, waiting_for: null, display_status: "risk_review" })).toBe(POLL_WAITING_MS);
+  expect(displayLabel("risk_review")).toBe("Chờ IT xác minh dữ kiện");
+  expect(finalNoteOf({ final_state: "S_RESOLVED", close_reason: "resolved_auto_timeout_48h" })).toContain("bạn chưa xác nhận");
+});
+
+it("missing durable handling is unknown and recovery polling is bounded", () => {
+  const base = { final_state: "S_ESCALATED", waiting_for: null, settled: true, display_status: null, handling: null,
+    closed_at: "2026-12-27T00:00:00Z" } as const;
+  expect(pollDelay({ ...base, server_now: "2026-12-27T00:00:30Z" })).toBe(5_000);
+  expect(pollDelay({ ...base, server_now: "2026-12-27T00:03:00Z" })).toBe(false);
+  expect(pollDelay({ ...base, server_now: "2026-12-27T00:03:00Z", display_status: "it_waiting" })).toBe(POLL_HANDLING_MS);
+  expect(finalNoteOf({ ...base, close_reason: null })).toContain("chưa có thông tin tiến độ IT");
 });

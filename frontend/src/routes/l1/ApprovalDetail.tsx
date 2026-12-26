@@ -1,7 +1,7 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { approvalQuery, decideApproval, inboxQuery } from "../../api/approvals.ts";
+import { approvalQuery, decideApproval, inboxQuery, INBOX_REFRESH_MS } from "../../api/approvals.ts";
 import { withBusyRetry } from "../../api/tickets.ts";
 import { ApiError, errorMessage } from "../../api/errors.ts";
 import { serverNow } from "../../api/serverClock.ts";
@@ -74,12 +74,19 @@ function Blocked({ text }: { text: string }) {
 }
 
 function ApprovalDetail({ id }: { id: string }) {
-  const query = useQuery(approvalQuery(id));
+  const query = useQuery({
+    ...approvalQuery(id),
+    refetchInterval: (q) => q.state.error instanceof ApiError && [401, 403, 404, 409].includes(q.state.error.status)
+      ? false : q.state.data?.status === "pending" ? INBOX_REFRESH_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  });
   // Hash lệch → KHÔNG hiện bản nào, kể cả bản đã tải trước đó (fail-closed, G4-13).
   if (isPlanChanged(query.error)) return <Blocked text={PLAN_CHANGED_TEXT} />;
+  if (query.error instanceof ApiError && [401, 403, 404].includes(query.error.status)) return <Blocked text={VIEW_NOT_FOUND_TEXT} />;
   if (query.data) return <Detail view={query.data} />;
   if (query.isPending) return <p className="px-12 py-10 text-ink-2 motion-safe:animate-pulse max-lg:px-4 max-lg:py-6">Đang tải phiếu…</p>;
-  if (query.error instanceof ApiError && query.error.status === 404) return <Blocked text={VIEW_NOT_FOUND_TEXT} />;
   return (
     <section className="flex flex-col gap-2 px-12 py-10 max-lg:px-4 max-lg:py-6">
       {BACK}

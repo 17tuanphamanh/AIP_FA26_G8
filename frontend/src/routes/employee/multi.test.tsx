@@ -529,7 +529,7 @@ describe("t73: chuỗi round 1 (2 khoá) → round 2 (1 khối, round 1 chỉ đ
     expect(stripTexts()).toStrictEqual(["Đặt lại mật khẩu· Đã xong", "Cài đặt phần mềm· Đã xong", "Cấp quyền truy cập· Không được duyệt"]);
     expect(pill()).toContain(PARENT_DONE);
     // Vòng cuối không còn khối → tin `items: []` chỉ có câu tổng kết (bảng 5.2.5) — hiện như tin thường, không form.
-    expect(screen.getByText("Đã xong 2/3 yêu cầu; có yêu cầu không được duyệt.")).toBeTruthy();
+    expect(screen.getByText("Đã xong 2/3 yêu cầu; có yêu cầu không được thực hiện.")).toBeTruthy();
     expect(digests()).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Gửi phản hồi" })).toBeNull();
     expect(document.body.textContent).not.toMatch(LEAK);
@@ -812,7 +812,7 @@ describe("t132: 422 với dạng field thật của T20b — vị trí chung / P
 
 describe("t134: câu tổng kết vòng cuối còn khối (khớp từng ký tự) · một con 2 khối (none + confirm)", () => {
   const last: DigestItem = { child_id: C2, index: 2, title: "Cài Visio", kind: "rejection", needs: "none", text: "Yêu cầu chưa được duyệt." };
-  const SUMMARY = "Đã xong 1/2 yêu cầu; có yêu cầu không được duyệt.";
+  const SUMMARY = "Đã xong 1/2 yêu cầu; có yêu cầu không được thực hiện.";
   const line = "Ý 2 – Cài Visio: Yêu cầu chưa được duyệt.";
 
   it("digestSummary: khớp → câu tổng kết; thiếu câu / lệch một ký tự / thêm 2 dòng / không khối → undefined", () => {

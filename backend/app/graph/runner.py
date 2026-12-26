@@ -158,6 +158,13 @@ class Runner:
     def hold(self, ticket_id: str) -> Any:
         return self._lock.hold(ticket_id)
 
+    async def terminal_settled(self, snap: StateSnapshot) -> bool:
+        """B20 may have persisted final_state before conversation/checkpoint or turn close."""
+        if snap.next or not snap.values:
+            return False
+        turn_id = snap.values.get("turn_id")
+        return isinstance(turn_id, str) and bool(turn_id) and not await self._turns.is_open(turn_id)
+
     async def snapshot(self, ticket_id: str) -> StateSnapshot:
         return await self.graph.aget_state(self.config(ticket_id))
 

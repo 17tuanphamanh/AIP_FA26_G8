@@ -343,6 +343,7 @@ function mountTicket(respond: () => Response) {
   );
   const reactChildErrors = () => consoleError.mock.calls.filter((args) => args.some((a) => String(a).includes("React child")));
   return {
+    client: queryClient,
     reactChildErrors,
     done: () => {
       rendered.unmount();
@@ -596,5 +597,74 @@ describe("Q13b: ticket đã kết thúc + can_follow_up → ô 'Hỏi tiếp v�
     } finally {
       page.done();
     }
+  });
+});
+
+describe("B20 terminal row is not a settled conversation", () => {
+  it("keeps updating until the final notice arrives; then shows one final panel", async () => {
+    let released = false;
+    const notice = "Đã chuyển yêu cầu để kỹ thuật viên kiểm tra.";
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === `/api/tickets/${ID}`) {
+        calls.push(url);
+        return json(200, view({
+          status: "S_ESCALATED", final_state: "S_ESCALATED", exit_code: "E1", waiting_for: null,
+          settled: released, display_status: released ? "it_waiting" : "processing",
+          conversation: released ? [{ role: "assistant", kind: "escalation", text: notice }] : [],
+          closed_at: "2026-09-30T13:00:00Z",
+        }));
+      }
+      return json(404, { detail: "not_found" });
+    }));
+    const client = new QueryClient();
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[ `/chat/${ID}` ]}>
+          <Routes><Route path="/chat/:ticketId" element={<ChatRoute />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    try {
+      await screen.findByText("Đang cập nhật yêu cầu");
+      expect(screen.queryByTestId("final-note")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Đã ổn" })).toBeNull();
+      released = true;
+      await waitFor(() => expect(screen.getByText("Chờ kỹ thuật viên")).toBeTruthy(), { timeout: 5_000 });
+      expect(screen.getByText(notice)).toBeTruthy();
+      expect(screen.getAllByTestId("final-note")).toHaveLength(1);
+      expect(calls.length).toBeGreaterThan(1);
+    } finally {
+      unmount();
+      client.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("GET definitive refusal vs retryable read error after an authorized conversation", () => {
+  it.each([401, 403, 404, 410, 503])("refetch %s does not expose stale controls after definitive denial", async (status) => {
+    let failed = false;
+    const answer = "Kết quả kiểm tra riêng của yêu cầu";
+    const page = mountTicket(() => failed
+      ? json(status, { detail: status === 410 ? "conversation_purged" : "not_found" })
+      : json(200, view({ status: "S_CONFIRMING", waiting_for: "confirm", conversation: [{ role: "assistant", kind: "answer", text: answer }] })));
+    try {
+      await screen.findByText(answer);
+      expect(screen.getByRole("button", { name: "Đã ổn" })).toBeTruthy();
+      failed = true;
+      await page.client.refetchQueries({ queryKey: ["ticket", ID], exact: true });
+      if (status === 503) {
+        await screen.findByText("Tạm mất kết nối tới máy chủ — đang thử lại…");
+        expect(screen.getByText(answer)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Đã ổn" })).toBeTruthy();
+      } else {
+        const title = status === 401 ? "Phiên đăng nhập đã hết." : status === 403 ? "Bạn không còn quyền xem yêu cầu này." : status === 404 ? "Không tìm thấy yêu cầu này." : PURGED_TEXT;
+        await screen.findByRole("heading", { name: title });
+        expect(screen.queryByText(answer)).toBeNull();
+        expect(screen.queryByRole("button", { name: "Đã ổn" })).toBeNull();
+        expect(screen.queryByText("Tạm mất kết nối tới máy chủ — đang thử lại…")).toBeNull();
+      }
+    } finally { page.done(); }
   });
 });

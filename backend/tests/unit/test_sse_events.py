@@ -588,3 +588,34 @@ def test_q1_triage_question_and_b11_question_picked_by_source() -> None:
     picked_b3, picked_b11 = events.pick_message(convo, b3), events.pick_message(convo, b11)
     assert picked_b3 is not None and picked_b3["text"] == "Câu hỏi phân loại"
     assert picked_b11 is not None and picked_b11["text"] == "Câu B11 thứ nhất"
+
+
+@pytest.mark.asyncio
+async def test_sse_waits_for_final_turn_after_final_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """B20 writes DB final before checkpoint/turn close; stream must deliver the final notice and only then done."""
+    async with sse_env(monkeypatch, plan={"b03_classify": "out_of_scope"}) as env:
+        owner = await env.token("an.nv")
+        reached, release = asyncio.Event(), asyncio.Event()
+        finalize = env.h.tickets.finalize_once
+
+        async def paused(ticket_id: str, summary: Any) -> Any:
+            result = await finalize(ticket_id, summary)
+            reached.set()
+            await release.wait()
+            return result
+
+        env.h.tickets.finalize_once = paused  # type: ignore[method-assign]
+        stream = None
+        try:
+            ticket = await env.create(owner)
+            await asyncio.wait_for(reached.wait(), 5)
+            stream = asyncio.create_task(get_stream(env, ticket, owner))
+            await asyncio.sleep(0.2)  # several 50 ms stream polls while final turn is held open
+            assert not stream.done(), "stream ended before the final checkpoint"
+        finally:
+            release.set()
+            if stream is not None:
+                response, frames = await stream
+        assert response.status_code == 200
+        assert frames[-1].event == "done"
+        assert any(frame.event == "message_end" and frame.data["data"]["message_id"].startswith("escalation:") for frame in frames)

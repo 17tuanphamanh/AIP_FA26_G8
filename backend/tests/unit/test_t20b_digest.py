@@ -200,13 +200,13 @@ TABLE_525 = [
     pytest.param([R, E, R], R, "PARTIALLY_ESCALATED", "Đã xong 2/3 yêu cầu; phần còn lại đã chuyển kỹ thuật viên.",
                  id="partially-escalated"),
     pytest.param([E, E], E, "ALL_ESCALATED", "Các yêu cầu đã được chuyển kỹ thuật viên.", id="all-escalated"),
-    pytest.param([J, R], R, "PARTIALLY_REJECTED", "Đã xong 1/2 yêu cầu; có yêu cầu không được duyệt.",
+    pytest.param([J, R], R, "PARTIALLY_REJECTED", "Đã xong 1/2 yêu cầu; có yêu cầu không được thực hiện.",
                  id="partially-rejected"),
-    pytest.param([J, J, J], J, "ALL_REJECTED", "Các yêu cầu không được duyệt.", id="all-rejected"),
+    pytest.param([J, J, J], J, "ALL_REJECTED", "Các yêu cầu không được thực hiện.", id="all-rejected"),
     pytest.param([E, J], E, "MIXED",
-                 "Các yêu cầu không xử lý tự động được (chuyển kỹ thuật viên hoặc không được duyệt).", id="mixed"),
+                 "Các yêu cầu không xử lý tự động được (chuyển kỹ thuật viên hoặc không được thực hiện).", id="mixed"),
     pytest.param([R, E, J, R], R, "PARTIALLY_ESCALATED",
-                 "Đã xong 2/4 yêu cầu; phần còn lại đã chuyển kỹ thuật viên.", id="du-3-loai"),
+                 "Đã xong 2/4 yêu cầu; có yêu cầu đã chuyển kỹ thuật viên và có yêu cầu không được thực hiện.", id="du-3-loai"),
 ]  # fmt: skip
 
 

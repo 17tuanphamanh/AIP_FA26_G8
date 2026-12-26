@@ -279,7 +279,7 @@ async def test_list_own_tickets_http_pg(db: PgUrls, rw: AsyncEngine) -> None:
         assert ids[:2] == [a2, a1] and b1 not in ids and f"{a2}-1" not in ids
         assert await _owner_rows(rw, ids) == {("nv001", None)}
         assert SECRET not in r.text and MASK in items[0]["request_text"]
-        assert set(items[0]) == {"ticket_id", "request_text", "final_state", "exit_code", "created_at", "closed_at"}
+        assert set(items[0]) == {"ticket_id", "request_text", "final_state", "exit_code", "created_at", "closed_at", "settled", "display_status"}
 
         for who, owner, mine in ((binh, "nv002", b1), (l1, "l1_01", None)):  # l1 có ticket:read:any — vẫn chỉ của mình
             got = [i["ticket_id"] for i in (await d.client.get("/api/tickets", headers=who)).json()["items"]]
@@ -562,3 +562,31 @@ async def test_killed_before_first_checkpoint_every_time_goes_e9_pg(db: PgUrls, 
     await _die_four_times_pg(db, ticket, turn, tickets=dying)
     detail = await _assert_e9_once_pg(rw, ticket, turn)
     assert detail["no_checkpoint"] is True and detail["recover_attempts"] == 3
+
+
+@pytest.mark.asyncio
+async def test_business_status_matches_list_detail_during_it_lifecycle_pg(db: PgUrls, rw: AsyncEngine) -> None:
+    clock = FakeClock(EPOCH + timedelta(days=401))
+    scenario = FakeScenario().plan_all(b03_classify="out_of_scope")
+    async with pg_desk(db, clock, scenario=scenario) as d:
+        owner, staff = await d.token("an.nv"), await d.token("long.nh")
+        ticket = await d.create(owner, "Yêu cầu ngoài phạm vi hỗ trợ tự động")
+        eid = await scalar(rw, "SELECT escalation_id FROM escalations WHERE ticket_id=:t", t=ticket)
+        url = f"/api/escalations/{eid}"
+
+        async def both(phase: str) -> None:
+            detail = await d.status(ticket, owner)
+            response = await d.client.get("/api/tickets", headers=owner)
+            assert response.status_code == 200, response.text
+            [row] = [item for item in response.json()["items"] if item["ticket_id"] == ticket]
+            assert row["display_status"] == detail["display_status"] == phase
+            assert row["settled"] is detail["settled"] is True
+            assert row["final_state"] == detail["final_state"] == S_ESCALATED
+
+        await both("it_waiting")
+        claim = await d.client.post(f"{url}/claim", headers=staff)
+        assert claim.status_code == 200, claim.text
+        await both("it_processing")
+        close = await d.client.post(f"{url}/close", headers=staff, json={"close_result": "completed", "note": "Đã kiểm tra."})
+        assert close.status_code == 200, close.text
+        await both("it_completed")

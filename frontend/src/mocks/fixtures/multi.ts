@@ -62,9 +62,10 @@ export function summaryText(outcomes: readonly (ChildOutcome | null)[]): string 
   const rej = outcomes.filter((o) => o === "rejected").length;
   if (r === n) return `Cả ${n} yêu cầu đã hoàn tất.`;
   if (esc === n) return "Các yêu cầu đã được chuyển kỹ thuật viên.";
-  if (rej === n) return "Các yêu cầu không được duyệt.";
-  if (r === 0) return "Các yêu cầu không xử lý tự động được (chuyển kỹ thuật viên hoặc không được duyệt).";
-  return esc ? `Đã xong ${r}/${n} yêu cầu; phần còn lại đã chuyển kỹ thuật viên.` : `Đã xong ${r}/${n} yêu cầu; có yêu cầu không được duyệt.`;
+  if (rej === n) return "Các yêu cầu không được thực hiện.";
+  if (r === 0) return "Các yêu cầu không xử lý tự động được (chuyển kỹ thuật viên hoặc không được thực hiện).";
+  if (esc && rej) return `Đã xong ${r}/${n} yêu cầu; có yêu cầu đã chuyển kỹ thuật viên và có yêu cầu không được thực hiện.`;
+  return esc ? `Đã xong ${r}/${n} yêu cầu; phần còn lại đã chuyển kỹ thuật viên.` : `Đã xong ${r}/${n} yêu cầu; có yêu cầu không được thực hiện.`;
 }
 
 function digest(round: number, items: DigestItem[], summary?: string) {

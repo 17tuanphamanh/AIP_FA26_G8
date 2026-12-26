@@ -202,6 +202,7 @@ WAITING_LABEL: Final[Mapping[str, str]] = {
     "approval": "Đang chờ IT duyệt",
     "confirm": "Chờ bạn xác nhận kết quả",
     "reply": "Cần bạn phản hồi từng ý",
+    "risk_review": "Chờ IT xác minh dữ kiện",
 }
 
 # Dòng audit sinh ra MỘT tin trả lời cho người dùng → loại tin trong `conversation` (digest của cha: giao diện sẵn có lo, không stream).
@@ -506,8 +507,8 @@ async def _stream(
             after = row.log_id
         if drained:
             waiting = WAITING_FOR.get(snap.next[0]) if snap.next else None
-            finished = ticket is not None and ticket.final_state is not None and not snap.next
-            if finished or waiting is not None:
+            finished = ticket is not None and ticket.final_state is not None and await desk.runner.terminal_settled(snap)
+            if finished or (waiting is not None and (ticket is None or ticket.final_state is None)):
                 yield _terminal(desk, ticket.final_state if ticket else None, waiting, finished, values.get("consent_stop"))
                 return
         if time.monotonic() - last_sent >= heartbeat_s:

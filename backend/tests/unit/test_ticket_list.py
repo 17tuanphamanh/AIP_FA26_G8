@@ -2,7 +2,7 @@
 
 Hợp đồng: quyền `ticket:read:own`; CHỈ `requester_id = người gọi` (kể cả staff có `ticket:read:any`); chỉ ticket gốc/cha
 (`parent_ticket_id IS NULL`); `created_at DESC, ticket_id DESC`; `limit` mặc định 20, 1–50 (ngoài khoảng → 422 kiểu sẵn có);
-mỗi phần tử ĐÚNG 6 khoá, `request_text` = `request_text_of` (bản ĐÃ CHE, cắt 500 — không bao giờ câu gốc); CHỈ đọc DB (không
+mỗi phần tử ĐÚNG 8 khoá, `request_text` = `request_text_of` (bản ĐÃ CHE, cắt 500 — không bao giờ câu gốc); CHỈ đọc DB (không
 đọc checkpoint). Bản giả `MemoryTickets.list_own` cùng ngữ nghĩa SQL — bản SQL kiểm ở `integration/test_tickets_http_pg.py`.
 """
 
@@ -23,7 +23,7 @@ from tests.fakes.desk import MASK, SECRET, DeskEnv, desk_env
 
 pytestmark = pytest.mark.asyncio
 
-ITEM_KEYS = {"ticket_id", "request_text", "final_state", "exit_code", "created_at", "closed_at"}
+ITEM_KEYS = {"ticket_id", "request_text", "final_state", "exit_code", "created_at", "closed_at", "settled", "display_status"}
 
 
 async def _list(env: DeskEnv, headers: dict[str, str], query: str = "") -> list[dict[str, Any]]:
@@ -105,7 +105,7 @@ async def test_limit_out_of_range_is_422_invalid_request(bad: str) -> None:
         assert (r.status_code, r.json()) == (422, {"error": "invalid_request", "fields": ["query.limit"]})
 
 
-async def test_item_shape_exactly_six_keys_and_final_fields() -> None:
+async def test_item_shape_exactly_eight_keys_and_final_fields() -> None:
     async with desk_env() as env:
         an = await env.token("an.nv")
         ticket = await env.create(an, text="VPN lỗi 809")
@@ -149,7 +149,7 @@ async def test_request_text_cut_to_500() -> None:
 
 
 async def test_reads_db_only_not_checkpoint() -> None:
-    """Checkpoint hỏng vẫn 200: danh sách CHỈ đọc bảng `tickets` (GET chi tiết thì 503)."""
+    """Checkpoint hỏng vẫn 200: danh sách CHỈ đọc DB, không checkpoint (GET chi tiết thì 503)."""
     async with desk_env() as env:
         an = await env.token("an.nv")
         ticket = await env.create(an)

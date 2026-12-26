@@ -26,9 +26,9 @@ SUMMARY: Final = {
     "ALL_RESOLVED": "Cả {n} yêu cầu đã hoàn tất.",
     "PARTIALLY_ESCALATED": "Đã xong {r}/{n} yêu cầu; phần còn lại đã chuyển kỹ thuật viên.",
     "ALL_ESCALATED": "Các yêu cầu đã được chuyển kỹ thuật viên.",
-    "PARTIALLY_REJECTED": "Đã xong {r}/{n} yêu cầu; có yêu cầu không được duyệt.",
-    "ALL_REJECTED": "Các yêu cầu không được duyệt.",
-    "MIXED": "Các yêu cầu không xử lý tự động được (chuyển kỹ thuật viên hoặc không được duyệt).",
+    "PARTIALLY_REJECTED": "Đã xong {r}/{n} yêu cầu; có yêu cầu không được thực hiện.",
+    "ALL_REJECTED": "Các yêu cầu không được thực hiện.",
+    "MIXED": "Các yêu cầu không xử lý tự động được (chuyển kỹ thuật viên hoặc không được thực hiện).",
 }
 
 
@@ -116,7 +116,11 @@ def aggregate_children(view: Sequence[ChildView]) -> tuple[str, str]:
 def summary_text(view: Sequence[ChildView]) -> str:
     """Câu tổng kết theo `aggregate_status` (bảng 5.2.5) — chỉ khi mọi con đã kết thúc."""
     _, agg = aggregate_children(view)
-    return SUMMARY[agg].format(n=len(view), r=sum(v.final_state == S_RESOLVED for v in view))
+    r = sum(v.final_state == S_RESOLVED for v in view)
+    if agg == "PARTIALLY_ESCALATED" and any(v.final_state == S_REJECTED for v in view):
+        return (f"Đã xong {r}/{len(view)} yêu cầu; có yêu cầu đã chuyển kỹ thuật viên "
+                "và có yêu cầu không được thực hiện.")
+    return SUMMARY[agg].format(n=len(view), r=r)
 
 
 # ---- `children_progress` của `GET /api/tickets/{cha}` (P11 — phase5 5.2.6; DỪNG 2) ------------------------------------------------

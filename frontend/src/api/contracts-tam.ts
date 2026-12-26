@@ -41,10 +41,12 @@ export type ConversationItem =
 // viết tay chặt hơn openapi (list[dict]) — hình dạng kiểm lúc chạy ở api/tickets.ts `parseTicketView`. `deadline` +
 // `server_now` LẤY TỪ schema.gen.ts (N-TB nối API thật, be-thong-bao 56ea4d9) — ghép ở types.ts `TicketView`; tập khoá +
 // từng khoá soát hai chiều ở schema.check.ts `TicketViewOk`.
+export type DisplayStatus = NonNullable<import("./schema.gen.ts").components["schemas"]["TicketView"]["display_status"]>;
+
 export type TicketViewBase = {
   ticket_id: string;
   status: string;
-  waiting_for: "clarify" | "approval" | "confirm" | "reply" | null;
+  waiting_for: "clarify" | "approval" | "confirm" | "reply" | "risk_review" | null;
   conversation: unknown[];
   exit_code: string | null;
   close_reason: string | null;
@@ -384,6 +386,7 @@ export type AiDashboard = { from: string; to: string; source?: DashboardSource; 
 export type ChildProgressState = "processing" | "pending_approval" | "ready" | "needs_user" | "closed";
 export type ChildOutcome = "resolved" | "escalated" | "rejected";
 export type ChildProgress = {
+  display_status?: DisplayStatus | null;
   child_id: string;
   index: number;
   title: string;

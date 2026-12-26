@@ -28,6 +28,7 @@ from app.domain.final import FinalSummary
 from app.domain.override import DecisionTrail, OverrideRecord
 from app.domain.risk_review import NewReview, ResolveOutcome, ReviewRow, VerifyReview
 from app.domain.session_memory import FollowUpSource
+from app.domain.ticket_display import DisplayRow
 from app.tools.registry import ToolResult
 
 # bản ghi dữ liệu dùng chung với store SQL
@@ -309,6 +310,8 @@ class TicketRepo(TicketStore, Protocol):
     ) -> None:
         """`security_events` (event_type, detail) INSERT cùng transaction (3e, phase3 mục 8.3)."""
         ...
+
+    async def display_rows(self, root_ids: Sequence[str]) -> list[DisplayRow]: ...
 
     async def list_own(self, requester_id: str, limit: int) -> list[TicketRow]:
         """P3 "Gần đây" (`GET /api/tickets`): ticket GỐC của ĐÚNG `requester_id`, `created_at DESC, ticket_id DESC`, tối đa `limit`,

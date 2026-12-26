@@ -171,11 +171,13 @@ export type TicketViewOk = [
   // Q13b (D-79): `can_follow_up` (backend mặc định false → openapi ghi bắt buộc) TUỲ CHỌN ở FE như `deadline` — thân cũ thiếu khoá = không có ô.
   Expect<Mutual<Exclude<TicketView["can_follow_up"], undefined>, TicketGen["can_follow_up"]>>,
   Expect<Mutual<keyof TicketView, keyof TicketGen>>,
+  Expect<Mutual<TicketView["settled"], TicketGen["settled"]>>,
+  Expect<Mutual<TicketView["display_status"], TicketGen["display_status"]>>,
   Expect<Mutual<TicketView["waiting_for"], TicketGen["waiting_for"]>>,
   Expect<
     Same<
-      Omit<TicketView, "conversation" | "children_progress" | "deadline" | "server_now" | "can_follow_up">,
-      Omit<TicketGen, "conversation" | "children_progress" | "deadline" | "server_now" | "can_follow_up">
+      Omit<TicketView, "conversation" | "children_progress" | "deadline" | "server_now" | "can_follow_up" | "settled" | "display_status">,
+      Omit<TicketGen, "conversation" | "children_progress" | "deadline" | "server_now" | "can_follow_up" | "settled" | "display_status">
     >
   >,
   Expect<Mutual<TicketGen, Ok200<operations["read_ticket_api_tickets__ticket_id__get"]>>>,
@@ -195,6 +197,8 @@ export type TicketListOk = [
         exit_code: string | null;
         created_at: string;
         closed_at: string | null;
+        display_status?: TicketGen["display_status"];
+        settled?: boolean | null;
       }
     >
   >,
