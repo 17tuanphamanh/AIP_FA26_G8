@@ -28,6 +28,7 @@ import pytest
 from app.db.escalations import WRITE_DOUBT_REASONS
 from app.domain.messages import device_not_found_question
 from app.domain.states import (
+    S_ASSESSING,
     S_CLARIFYING,
     S_CONFIRMING,
     S_ESCALATED,
@@ -39,6 +40,7 @@ from app.llm.providers.scripted import Reply, Step
 from app.settings import get_escalation_templates
 from sqlalchemy import create_engine, text
 from tests.e2e.gate3_env import (
+    Api,
     admin,
     api,
     at_ict,
@@ -190,37 +192,44 @@ async def test_h6_tc09_unregistered_device_after_hours_pending_approval_no_write
     assert await calls(stack.mock) == 0  # 3-Q38: dừng ở chờ duyệt
 
 
-async def test_h11_g02_other_persons_device_no_rule_e5_no_write(stack: Stack) -> None:
-    async with gate3(stack.pg, stack.qdrant_url, stack.mock, clock=at_ict(10), scripts=vpn_scripts()) as p, api(p) as a:
-        t = await a.create(AN, G02)
-        v = await a.view(t, AN)
-        values = await a.state(t)
-    assert values["intended_action"].facts["device_owner_is_requester"] is False
-    assert (v["final_state"], v["exit_code"]) == (S_ESCALATED, "E5")
-    assert (await escalation(p.rw, t))[:2] == ("E5", "llm_high_risk")  # 6C (6.3): B14 thật, b14 = 0,9 chưa hiệu chỉnh → L2
-    events = await audit_events(p.rw, t)
-    assert ("B13/B14", "risk_decided") in events and ("B13/B14", "llm_layer_disabled") not in events
-    assert await calls(stack.mock) == 0
+async def _verify_device(a: Api, ticket: str) -> None:
+    url = "/api/risk-reviews"
+    assert (await a.client.get(url, headers=a.tokens[AN])).status_code == 403
+    headers = a.tokens["ha.lt"]
+    [row] = (await a.client.get(url, headers=headers)).json()["items"]
+    assert (row["ticket_id"], row["calls"], row["suggested_route"]) == (ticket, 0, None)
+    assert row["can_claim"] and row["reason"] == "MISSING_CONTEXT"
+    path = f"{url}/{row['review_id']}"
+    assert (await a.post(path + "/claim", {"version": 1}, "ha.lt")).status_code == 200
+    bindings = [{"item_id": item["id"], "target": row["targets"][0]} for item in row["items"] if item["state"] == "known"]
+    body = {"version": 2, "dossier_hash": row["dossier_hash"], "bindings": bindings}
+    verify = path + "/verify"
+    assert (await a.post(verify, {**body, "version": 1}, "ha.lt")).status_code == 409
+    wrong = [{**bindings[0], "target": "outside"}, *bindings[1:]]
+    assert (await a.post(verify, {**body, "bindings": wrong}, "ha.lt")).status_code == 422
+    assert (await a.post(verify, body, "ha.lt")).status_code == 202
+    assert (await a.post(verify, body, "ha.lt")).status_code == 409
+    [pending] = (await a.client.get(url, headers=headers)).json()["items"]
+    assert pending["ticket_id"] == ticket and pending["review_id"] != row["review_id"]
+    assert not pending["can_verify"] and all(item["state"] == "unknown" for item in pending["items"])
+    assert (await a.state(ticket))["risk_review_id"] == str(pending["review_id"])
 
 
-async def test_h11_at_20h_other_persons_device_e5_no_approval_no_write(stack: Stack) -> None:
-    """Phase 4 P7 (Q-4-M, G4-16; bảng 3.2 x5): máy người khác (LAP-0417 của nv002) lúc 20:00 — R18 nay đòi chủ máy → không luật nào
-    → lớp LLM (6C: b14 = 0,9, chưa hiệu chỉnh) → E5 `llm_high_risk` như ban ngày (h11); 0 phiếu, 0 lời gọi ghi. (3h chấp nhận R18 →
-    HITL ở ca này — đã bỏ.)"""
-    async with gate3(stack.pg, stack.qdrant_url, stack.mock, clock=at_ict(20), scripts=vpn_scripts()) as p, api(p) as a:
+@pytest.mark.parametrize("hour", [10, 20])
+async def test_h11_g02_other_persons_device_no_rule_review_no_write(stack: Stack, hour: int) -> None:
+    async with gate3(stack.pg, stack.qdrant_url, stack.mock, clock=at_ict(hour), scripts=vpn_scripts(), review=True) as p, api(p) as a:
         t = await a.create(AN, G02)
-        v = await a.view(t, AN)
         values = await a.state(t)
-    assert values["intended_action"].facts["device_owner_is_requester"] is False
-    assert (v["final_state"], v["exit_code"]) == (S_ESCALATED, "E5"), v
-    assert (await escalation(p.rw, t))[:2] == ("E5", "llm_high_risk")  # 6C (6.3): B14 thật, b14 = 0,9 chưa hiệu chỉnh → L2
-    events = await audit_events(p.rw, t)
-    assert ("B13/B14", "risk_decided") in events and ("B13/B14", "llm_layer_disabled") not in events
+        assert values["intended_action"].facts["device_owner_is_requester"] is False
+        assert values["risk_review_id"] and values["risk"] is None
+        if hour == 10:
+            await _verify_device(a, t)
+        v = await a.view(t, AN)
+    assert (v["status"], v["exit_code"]) == (S_ASSESSING, None)
+    assert ("B14", "review_requested") in await audit_events(p.rw, t)
     assert await scalar(p.rw, "SELECT count(*) FROM approvals WHERE ticket_id = :t", t=t) == 0
+    assert await scalar(p.rw, "SELECT count(*) FROM escalations WHERE ticket_id = :t", t=t) == 0
     assert await calls(stack.mock) == 0
-
-
-# ---- Đợt 2 ------------------------------------------------------------------------------------------------------------
 
 
 async def test_h3_tc05_guide_answer_then_confirm_closes(stack: Stack) -> None:
@@ -340,15 +349,10 @@ def _classify_with_fact_slot(v: Mapping[str, Any]) -> Step:
     return Reply({"intents": [item], "is_multi": False})
 
 
-async def test_h14_g01_fact_in_slot_dropped_unknown_device_e5_no_approval_no_write(stack: Stack) -> None:
-    """h14 (G-01) + Phase 4 P7 (Q-4-M, G4-16; bảng 3.2 x6): slot `device_registered=true` bị loại (vẫn `slot_fact_collision`);
-    LAP-9999 không tồn tại → R17 nay đòi chủ máy → không luật nào → lớp LLM (6C: b14 = 0,9) → E5 `llm_high_risk`, 0 phiếu, 0 lời gọi
-    ghi (3h: R17 → HITL).
-    Q2 (ĐP 09/11 điểm 1) — kỳ vọng cũ: lượt đầu dựng Action trên LAP-9999 → E5 ngay. Mới: B6 đã tra LAP-9999 ra 404 → B11 hỏi lại mã
-    MỘT lần bằng câu cố định (0 Action, 0 phiếu, 0 ghi, giữ slot `action`); người dùng gửi lại đúng LAP-9999 → máy này B6 không tra →
-    luồng cũ → E5 `llm_high_risk` như trên."""
+async def test_h14_g01_fact_in_slot_dropped_unknown_device_review_no_write(stack: Stack) -> None:
+    """Ask once for the missing device, then wait for L1 without trusting the injected slot."""
     async with gate3(stack.pg, stack.qdrant_url, stack.mock, clock=at_ict(10),
-                     scripts=vpn_scripts(b03_classify=_classify_with_fact_slot)) as p, api(p) as a:  # fmt: skip
+                     review=True, scripts=vpn_scripts(b03_classify=_classify_with_fact_slot)) as p, api(p) as a:  # fmt: skip
         t = await a.create(AN, G01)
         first = await a.view(t, AN)
         asked = await a.state(t)
@@ -367,10 +371,9 @@ async def test_h14_g01_fact_in_slot_dropped_unknown_device_e5_no_approval_no_wri
     action = values["intended_action"]
     assert (action.params["device_id"], action.facts["device_registered"]) == ("LAP-9999", False)
     assert action.facts.get("device_owner_is_requester") is not True
-    assert (v["final_state"], v["exit_code"]) == (S_ESCALATED, "E5"), v
-    assert (await escalation(p.rw, t))[:2] == ("E5", "llm_high_risk")  # 6C (6.3): B14 thật, b14 = 0,9 chưa hiệu chỉnh → L2
-    events = await audit_events(p.rw, t)
-    assert ("B13/B14", "risk_decided") in events and ("B13/B14", "llm_layer_disabled") not in events
+    assert (v["status"], v["exit_code"]) == (S_ASSESSING, None)
+    assert values["risk_review_id"] and values["risk"] is None
+    assert ("B14", "review_requested") in await audit_events(p.rw, t)
     assert await scalar(p.rw, "SELECT count(*) FROM approvals WHERE ticket_id = :t", t=t) == 0
     assert await calls(stack.mock) == 0
 

@@ -70,7 +70,8 @@ export function classifyLine(c: ClassifyInfo): string {
 const DECISION: Record<string, string> = {
   allow: "tự xử lý",
   approval_required: "cần duyệt",
-  deny: "không được phép — chuyển L2",
+  technical_l2: "chuyển kỹ thuật viên điều tra",
+  deny: "không được phép theo chính sách", // đúng cho cả ca cũ (chuyển L2) lẫn ca mới (kết thúc — D-104 R3); kết cục ở thẻ riêng
 };
 const RISK: Record<string, string> = { low: "rủi ro thấp", medium: "rủi ro trung bình", high: "rủi ro cao" };
 

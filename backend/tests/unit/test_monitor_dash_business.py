@@ -416,7 +416,10 @@ def test_alembic_single_head_is_0009() -> None:
     chốt 09/11): head nay là 0015 (CHECK intent + `it_help`), nối sau 0014. Lô Q7 (11/11): head nay là 0016 (txlog chỉ ghi thêm, khoá
     final_state, chỉ mục phiếu chờ, chống dùng lại TOTP, `retention_run`), nối sau 0015."""
     script = ScriptDirectory.from_config(Config(str(REPO / "alembic.ini")))
-    assert script.get_heads() == ["0018"]  # D-99 (17/11): nhận ca, chuyển cấp 3, lời nhắn người dùng (sau 0017 E12)
+    assert script.get_heads() == ["0020"]  # D-104 R3A (25/12, nhánh M5 rework): CHECK `technical_l2`, `rejected_by_policy`, nối sau 0019
+    assert script.get_revision("0020").down_revision == "0019"  # type: ignore[union-attr]
+    assert script.get_revision("0019").down_revision == "0018"  # type: ignore[union-attr]
+    assert script.get_revision("0018").down_revision == "0017"  # type: ignore[union-attr]  # D-99 (17/11)
     assert script.get_revision("0017").down_revision == "0016"  # type: ignore[union-attr]
     assert script.get_revision("0016").down_revision == "0015"  # type: ignore[union-attr]
     assert script.get_revision("0015").down_revision == "0014"  # type: ignore[union-attr]

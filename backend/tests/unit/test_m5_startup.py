@@ -9,9 +9,9 @@ Lệch S1 (PLAN-6C mục 0): `M5Config.calibrator_version` chỉ kiểm độ d�
 - c1: `STRATEGY ∈ {llm_only, full_auto}` + `EVAL_MODE=false` → `StrategyNotAllowed` trước DB; `manual` → từ chối ở cả `EVAL_MODE`
   false/true; `hybrid` → chạy; `EVAL_MODE=true` + `llm_only` → chạy. Runtime chạy hết → estimator thật (`LlmRiskEstimator`),
   `NodeDeps.eval_mode` = Settings.
-- D-67 (sửa c1 có chủ ý): `rule_only`, `hybrid_guarded` rời `EVAL_ONLY` (chọn được lúc vận hành qua DB) → `STRATEGY=rule_only|
-  hybrid_guarded` + `EVAL_MODE=false` KHỞI ĐỘNG ĐƯỢC nhưng env bị bỏ qua (log cảnh báo — DB quyết); `NodeDeps` không còn `strategy`
-  (B12 đọc chiến lược đã chụp trên ticket).
+- D-67 (sửa c1 có chủ ý): `rule_only` rời `EVAL_ONLY` (chọn được lúc vận hành qua DB) → `STRATEGY=rule_only` + `EVAL_MODE=false` KHỞI
+  ĐỘNG ĐƯỢC nhưng env bị bỏ qua (log cảnh báo — DB quyết); `NodeDeps` không còn `strategy` (B12 đọc chiến lược đã chụp trên ticket).
+- D-104 R3B (sửa có chủ ý): `hybrid_guarded` về lại `EVAL_ONLY` → ngoài EVAL_MODE từ chối khởi động như `llm_only`.
 - c2: `policy.json` khối `m5` thiếu/khoá lạ → `ValidationError` khi nạp; `calibrator_version` sai mẫu / không có file / file hỏng →
   `RuntimeError` "calibrator" trước DB; `null` → `NodeDeps.calibrator is None`; calibrator fit thật (khuôn cb2/cb3 của 6A) lưu vào
   `<config>/calibrators/` → nạp đúng version (P10: chỉ qua `load_calibrator(version, config_dir / "calibrators")`).
@@ -50,8 +50,8 @@ from pydantic import SecretStr, ValidationError
 REPO = Path(__file__).resolve().parents[3]
 POLICY_JSON = REPO / "config" / "policy.json"
 NO_DB = "postgresql+psycopg://x@127.0.0.1:1/khong_co"
-EVAL_ONLY = ("llm_only", "full_auto")  # phase6 5.3 EVAL_ONLY — D-67: rule_only, hybrid_guarded rời tập này (chạy được lúc vận hành)
-RUNTIME_ONLY_FROM_DB = ("rule_only", "hybrid_guarded")  # D-67: env ngoài EVAL_MODE chấp nhận nhưng bỏ qua
+EVAL_ONLY = ("llm_only", "full_auto", "hybrid_guarded")  # phase6 5.3 EVAL_ONLY — D-67: rule_only rời tập này; R3B: hybrid_guarded về lại
+RUNTIME_ONLY_FROM_DB = ("rule_only",)  # D-67: env ngoài EVAL_MODE chấp nhận nhưng bỏ qua
 MANUAL_MSG = "manual chỉ tính giải tích ở harness M8, không chạy hệ thống"  # PLAN-6C Q-6C-1 (nguyên văn)
 NOT_ALLOWED_MSG = "chỉ dùng ở chế độ đánh giá"
 NOW = datetime(2026, 10, 13, 9, 0, tzinfo=UTC)
@@ -225,7 +225,7 @@ async def test_c1_llm_only_runs_in_eval_mode(monkeypatch: pytest.MonkeyPatch, ca
 async def test_c1_d67_runtime_strategy_in_env_starts_but_is_ignored(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, strategy: str, can_execute: bool
 ) -> None:
-    """D-67 (sửa c1 có chủ ý): `STRATEGY=rule_only|hybrid_guarded` + `EVAL_MODE=false` → khởi động được (trước D-67: từ chối); env bị
+    """D-67 (sửa c1 có chủ ý): `STRATEGY=rule_only` + `EVAL_MODE=false` → khởi động được (trước D-67: từ chối); env bị
     bỏ qua — log cảnh báo nêu "bị bỏ qua ngoài EVAL_MODE" (chiến lược vận hành do DB quyết)."""
     caplog.set_level("WARNING", logger="app.graph.wiring")
     deps = await _deps_of(monkeypatch, _settings(strategy=strategy, eval_mode=False), can_execute=can_execute)

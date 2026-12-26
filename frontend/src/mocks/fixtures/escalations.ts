@@ -70,8 +70,9 @@ export function createEscalationStore(base: number, openCount = 62) {
           : { status: 404, body: { detail: "not_found" } };
       }
       const it = open[idx]!;
-      // Hợp đồng sửa 21:30: 422 `fields:["close_result"]` cho E5/E6 + completed (B20).
-      if (result === "completed" && (it.is_deny_case || it.exit_code === "E6")) return { status: 422, body: { error: "invalid_request", fields: ["close_result"] } };
+      // Hợp đồng sửa 21:30: 422 `fields:["close_result"]` cho E5/E6 + completed (B20); trừ E5 `technical_l2` thật (D-104 R3).
+      const locked = it.is_deny_case || it.exit_code === "E6" || (it.exit_code === "E5" && it.reason_detail !== "technical_l2");
+      if (result === "completed" && locked) return { status: 422, body: { error: "invalid_request", fields: ["close_result"] } };
       open.splice(idx, 1);
       closed.unshift({ ...it, closed_at: new Date(now).toISOString(), close_result: result, closed_by: by, close_note: note });
       // Hợp đồng sửa lần 3 (ĐP 26/10 23:51): `new_ticket_id` luôn null đợt này, kể cả `reopened_as_new`.

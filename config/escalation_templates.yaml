@@ -8,9 +8,9 @@
 #   đó PHẢI trùng `enabled_intents` (bật/tắt intent thì sửa cả 3 chỗ — backend/tests/unit/test_messages_scope.py giữ cho khớp).
 #   E0 và E1 `injection_suspected` (D-98: E1 nghi có câu riêng ở user_message_by_reason, không còn mượn mẫu E0) KHÔNG nêu phạm vi.
 # next_for_l2  : phần (4) của ghi chú bàn giao — L2 cần làm gì.
-# deny_warning : nối vào next_for_l2 với MỌI E5 (2b-Q4: mọi E5 là deny case).
+# deny_warning : nối vào next_for_l2 với MỌI E5 (2b-Q4: mọi E5 là deny case) TRỪ `technical_l2` (D-104 R3A: ca kỹ thuật, không bị cấm).
 # next_for_l2_by_reason (tuỳ chọn): câu THAY next_for_l2 khi escalation_reason_detail khớp khoá (khoá ∈ REASON_DETAILS).
-#   M2 (ĐP 08/11): E5 luật cấm (`policy_deny`) dùng câu E5 chung; lớp AI lỗi (`llm_layer_disabled`) câu riêng. deny_warning vẫn nối.
+#   M2 (ĐP 08/11): E5 luật cấm (`policy_deny`) dùng câu E5 chung; chưa đánh giá được rủi ro (`llm_layer_disabled`) câu riêng. deny_warning vẫn nối.
 # user_message_by_reason (tuỳ chọn, Q3 M5 — ĐP 09/11): câu THAY user_message theo escalation_reason_detail (khoá ∈ REASON_DETAILS), đọc
 #   như next_for_l2_by_reason; thiếu/lạ → user_message. Khuôn: vì sao (chung — không lộ luật/điểm), ai xử lý, người dùng chờ ở đâu.
 #   E5: câu mặc định + llm_high_risk, policy_deny, approval_target_unverified do ĐP soạn; 6 lý do E5 còn lại là câu ĐỀ XUẤT [chờ ĐP duyệt].
@@ -152,11 +152,19 @@ codes:
       recheck_failed: >-
         Lúc kiểm tra lại ngay trước khi làm, yêu cầu không còn đủ điều kiện thực hiện tự động. Mình đã chuyển kỹ thuật viên xem xét;
         bạn sẽ nhận phản hồi tại đây.
+      # D-104 R3A — câu đề xuất, chờ nhóm duyệt
+      technical_l2: >-
+        Yêu cầu này cần tìm nguyên nhân kỹ thuật trước khi xử lý. Mình đã chuyển kỹ thuật viên kèm thông tin đã kiểm tra; kết quả sẽ
+        báo bạn tại đây.
     next_for_l2: >-
       Hành động bị chặn vì rủi ro cao / luật deny / kế hoạch bị thay đổi sau khi duyệt: xem lý do và
       luật khớp trong ghi chú.
     next_for_l2_by_reason:
-      llm_layer_disabled: Hệ thống chưa đánh giá được rủi ro do lớp AI lỗi — cần kỹ thuật viên đánh giá thủ công.
+      # Cùng mã còn dùng khi 0 lượt model (D-104 R3B); không quy lỗi AI nếu chưa gọi.
+      llm_layer_disabled: Chưa đánh giá được rủi ro. Kiểm tra quy định, dữ kiện và khả năng sử dụng lớp AI trước khi đánh giá thủ công.
+      technical_l2: >-
+        Quy định giao ca này cho chuyên viên điều tra kỹ thuật: tìm nguyên nhân, ghi kết quả rồi đóng ca. Thao tác nào cần phê duyệt thì
+        phải xin phép trước khi làm.
   E6:
     user_message: >-
       Yêu cầu này cần người có thẩm quyền duyệt nhưng đã hết thời gian chờ mà chưa được duyệt, nên mình chưa làm. Mình đã chuyển

@@ -46,6 +46,7 @@ class CloseReason(StrEnum):
     RESOLVED_AFTER_ESCALATION = "resolved_after_escalation"
     RESOLVED_AFTER_DENY_REVIEW = "resolved_after_deny_review"
     REJECTED_BY_APPROVER = "rejected_by_approver"
+    REJECTED_BY_POLICY = "rejected_by_policy"  # D-104 D04 (R3A, tên [Đề xuất rà soát]): luật `deny` — không người nào từ chối
     BLOCKED_INVALID_CREDENTIALS = "blocked_invalid_credentials"
     BLOCKED_REPEATED_AUTH_FAILURE = "blocked_repeated_auth_failure"
     BLOCKED_INJECTION_DETECTED = "blocked_injection_detected"
@@ -83,7 +84,11 @@ REASON_DETAILS: frozenset[str] = frozenset({
     # Phase 6 6C (P3, Q-6C-2): B12 — lớp LLM của M5 định tuyến chuyển L2 (E5); lỗi estimator vẫn là `llm_layer_disabled`
     "llm_high_risk",
     # M2 (ĐP 08/11): B12 — luật `deny` khớp → E5 (trước: không ghi lý do); tách khỏi lỗi lớp AI (`llm_layer_disabled`). Không đổi route/mã
+    # D-104 R3A: chỉ còn ở dòng CŨ — luật cấm nay kết thúc `S_REJECTED`, không mã thoát, không escalation.
     "policy_deny",
+    # D-104 D04 (R3A, tên [Đề xuất rà soát]): B12 — luật `technical_l2` khớp → E5, giao L2 điều tra kỹ thuật; ca E5 DUY NHẤT L2 đóng được
+    # `completed` (`domain/escalation_close.py`)
+    "technical_l2",
     # D-84 (kiểm thử 12/11): B3/B4 hoặc clarify_wait — người dùng xin thao tác NGƯỢC (thu hồi, khoá, báo mất máy, gỡ cài, đừng làm, huỷ)
     # mà hệ thống không có → E1, không dựng hành động (`domain/reverse_action.py`)
     "reverse_action_requested",

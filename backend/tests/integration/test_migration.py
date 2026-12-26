@@ -29,6 +29,8 @@ EXPECTED_TABLES = {
     "m5_strategy_changes",
     # bảng thứ 26 — migration 0014 (P3 menu ⋯ "Xóa"): ticket người dùng đã ẩn khỏi "Gần đây"
     "ticket_hidden",
+    # bảng thứ 27 — migration 0019 (D-104 R2, nhánh M5 rework): hồ sơ chờ L1 xác minh dữ kiện
+    "risk_reviews",
 }  # fmt: skip
 
 
@@ -54,11 +56,11 @@ def _scalar(conn: Connection, sql: str) -> object:
 
 def test_upgrade_creates_exactly_24_tables(migrated: PgUrls) -> None:
     """Gói 2b (PLAN-2B1 G8 #3, Q-2B1-6): 22 bảng gốc + `rate_hits` (0010) + `email_outbox` (0012, notify-email) + D-67
-    `m5_strategy_changes` (0013) — giữ tên test."""
+    `m5_strategy_changes` (0013) + D-104 R2 `risk_reviews` (0019) — giữ tên test."""
     engine = create_engine(migrated.role("app_migrate"))
     with engine.connect() as conn:
         assert _tables(conn) == EXPECTED_TABLES
-        assert len(EXPECTED_TABLES) == 26
+        assert len(EXPECTED_TABLES) == 27
         assert _all_tables(conn) - EXPECTED_TABLES == set(CHECKPOINT_TABLES)  # migration 0003
         assert _scalar(conn, "SELECT to_regclass('public.auth_failures')") == "auth_failures"
         owners: Any = conn.execute(
@@ -135,8 +137,8 @@ def test_0003_checkpoint_tables_down_and_up(pg: PgUrls) -> None:
         try:
             with owner.connect() as conn:
                 assert _all_tables(conn) == EXPECTED_TABLES - {
-                    "rate_hits", "email_outbox", "m5_strategy_changes", "ticket_hidden",
-                }  # D-67: 0013; P3 menu ⋯: 0014
+                    "rate_hits", "email_outbox", "m5_strategy_changes", "ticket_hidden", "risk_reviews",
+                }  # D-67: 0013; P3 menu ⋯: 0014; D-104 R2: 0019
             command.upgrade(cfg, "head")
             with owner.connect() as conn:
                 assert _all_tables(conn) - EXPECTED_TABLES == set(CHECKPOINT_TABLES)

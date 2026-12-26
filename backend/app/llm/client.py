@@ -36,7 +36,15 @@ from pydantic import BaseModel, ValidationError
 from app.core.clock import Clock
 from app.core.turn_budget import TurnBudgetExceeded, window
 from app.llm.cache import cache_key, cache_mode
-from app.llm.config import NO_FALLBACK_ROLES, LlmRole, RoleCfg, RuntimeLlm, Target
+from app.llm.config import (
+    NO_FALLBACK_ROLES,
+    B14Review,
+    B14ReviewCfg,
+    LlmRole,
+    RoleCfg,
+    RuntimeLlm,
+    Target,
+)
 from app.llm.context import (
     BoundaryFactory,
     Rendered,
@@ -47,6 +55,7 @@ from app.llm.context import (
 )
 from app.llm.errors import (
     LLMBudgetExceeded,
+    LLMSampleError,
     LLMSchemaError,
     LLMUnavailable,
     PromptContractError,
@@ -117,6 +126,7 @@ class _Call:
     prompt_full: str | None = None
     error: str | None = None
     turn_bound: bool = False  # deadline của lời gọi bị hạn cả lượt chặn (9.0), không phải `deadline_s` của vai trò
+    tags: Mapping[str, str | int] = field(default_factory=dict)  # chỉ `sample_once`: mã lô, mẫu, lần gọi — ghép vào span
 
 
 def _parse[T: BaseModel](schema: type[T], content: str) -> tuple[T | None, ValidationError | None]:
@@ -130,6 +140,13 @@ def repair_note(err: ValidationError) -> str:
     """Lời nhắc sửa schema: chỉ vị trí + thông điệp Pydantic rút gọn (P2 mục 9) — không chép lại đầu ra."""
     parts = [f"{'.'.join(str(p) for p in e['loc']) or '(gốc)'}: {e['msg']}" for e in err.errors()[:MAX_REPAIR_ERRORS]]
     return "Phản hồi trước không đúng schema JSON — " + "; ".join(parts) + ". Trả lại DUY NHẤT một JSON đúng schema."
+
+
+def bare_schema(node: Any) -> Any:
+    """JSON Schema bỏ `title`/`description` (docstring nội bộ của lớp): provider `json_object` chép nguyên schema vào prompt."""
+    if isinstance(node, dict):
+        return {k: bare_schema(v) for k, v in node.items() if not (k in ("title", "description") and isinstance(v, str))}
+    return [bare_schema(v) for v in node] if isinstance(node, list) else node
 
 
 class LLMClient:
@@ -199,6 +216,89 @@ class LLMClient:
         finally:
             await self._record(call, parent)
         return obj, self._meta(call)
+
+    async def sample_once(
+        self, prompt: Prompt, variables: Mapping[str, Any], *, timeout_s: float, tags: Mapping[str, str | int]
+    ) -> tuple[str, LLMMeta]:
+        """MỘT request của bước rà soát M5 (R4a, `SampleLlmPort`): không gọi lại, không sửa schema, không dự phòng, không cache. Dùng
+        chung trần chi, semaphore, span và `llm_calls` với `complete`. Không bao giờ ghi `prompt_full`, kể cả EVAL_MODE."""
+        review = self._rt.b14_review
+        if review is None:
+            raise PromptContractError(f"{prompt.id}: llm.yaml không có mục b14_review")
+        parent = self._trace()
+        if parent is None and self._store.requires_trace:
+            raise RuntimeError(f"{prompt.id}: gọi LLM ngoài lượt graph — không có span cha để ghi llm_calls (Q-3d-2)")
+        target = review.target
+        call = _Call(uuid4().hex, self._clock.now(), prompt, prompt.spec.role, "internal", prompt.spec.role,
+                     provider=target.provider, model=target.model, model_version=target.model_version,
+                     tags={**tags, "llm_role": "b14_review"})  # fmt: skip
+        try:
+            content = await self._sample(call, review, variables, timeout_s, parent)
+        except BaseException as e:
+            call.error = type(e).__name__
+            raise
+        finally:
+            await self._record(call, parent)
+        return content, self._meta(call)
+
+    async def _sample(
+        self, call: _Call, review: B14Review, variables: Mapping[str, Any], timeout_s: float, parent: TraceParent | None
+    ) -> str:
+        cfg, target, prompt = review.cfg, review.target, call.prompt
+        rendered = render(prompt, variables, budget_in=cfg.budget_in, estimate=self._estimate, boundary=self._boundary)
+        call.est_tokens_in = rendered.est_tokens
+        limit_s, _ = window(min(timeout_s, cfg.timeout_s), self._clock, what=f"llm-sample:{prompt.id}")
+        late_at = self._clock.now() + timedelta(seconds=limit_s)
+        req = ProviderRequest(
+            prompt_id=prompt.id, model=target.model, messages=rendered.messages,
+            json_schema=bare_schema(prompt.schema.model_json_schema()), schema_name=prompt.spec.schema_name,
+            max_tokens=cfg.max_tokens, temperature=cfg.temperature, timeout_s=limit_s, attempt=0, variables=variables,
+            trace=parent, top_p=cfg.top_p,
+        )  # fmt: skip
+        held = 0.0
+        try:
+            async with asyncio.timeout(limit_s) as scope:  # gồm cả đọc tổng chi và chờ semaphore
+                refused = await self._sample_refusal(target)
+                reserved = None if refused else self._reserve(target, cfg, req)
+                if reserved is None:
+                    raise self._sample_error(call, "PROVIDER", refused or "spend_over")
+                held = reserved
+                async with self._sem:
+                    call.attempts += 1
+                    resp = await self._providers[target.provider].chat(req)
+        except TimeoutError:
+            err = ProviderError("timeout")
+        except ProviderError as e:
+            err = e
+        else:
+            self._account(call, target, req, resp)
+            if not scope.expired() and self._clock.now() < late_at:
+                return resp.content
+            err = ProviderError("timeout")  # provider nuốt lệnh huỷ rồi trả muộn: đã tốn tiền nhưng không dùng
+        finally:
+            self._spend.release(held)
+        wait = None
+        if err.kind in ("timeout", "connect") or err.status in self._rt.limits.retry_on:
+            backoff = self._rt.limits.backoff_base_s + self._rng.uniform(0, self._rt.limits.jitter_max_s)
+            wait = backoff if err.retry_after is None else err.retry_after
+        kind: Literal["TIMEOUT", "NETWORK", "PROVIDER"] = "PROVIDER"
+        if err.kind in ("timeout", "connect"):
+            kind = "TIMEOUT" if err.kind == "timeout" else "NETWORK"
+        raise self._sample_error(call, kind, err.label, retry_in=wait)
+
+    async def _sample_refusal(self, target: Target) -> str | None:
+        """Lý do không được gửi: model chưa có giá, chạm trần chi, hoặc không đọc được tổng chi. None = được gửi."""
+        if target.price is None:
+            return "no_price"
+        status = await self._spend.check() if target.price.paid else "ok"
+        return None if status == "ok" else f"spend_{status}"
+
+    @staticmethod
+    def _sample_error(
+        call: _Call, kind: Literal["TIMEOUT", "NETWORK", "PROVIDER"], label: str, *, retry_in: float | None = None
+    ) -> LLMSampleError:
+        call.failures.append(f"{call.provider}:{label}")
+        return LLMSampleError(kind, label, sent=call.attempts > 0, retry_in=retry_in)
 
     # ---- một lời gọi ------------------------------------------------------------------------------------
 
@@ -364,7 +464,7 @@ class LLMClient:
             await self._clock.sleep(wait)
             attempt += 1
 
-    def _reserve(self, target: Target, rcfg: RoleCfg, req: ProviderRequest) -> float | None:
+    def _reserve(self, target: Target, rcfg: RoleCfg | B14ReviewCfg, req: ProviderRequest) -> float | None:
         """Giữ chỗ chi phí xấu nhất của MỘT request (S9): 0 với đích giá 0; None = trần không còn chỗ, không gửi."""
         if target.price is None or not target.price.paid:
             return 0.0
@@ -413,6 +513,7 @@ class LLMClient:
                 "est_tokens_in": call.est_tokens_in, "usage_tokens_in": call.usage_tokens_in,
                 "trimmed_evidence": call.trimmed_evidence, "trimmed_messages": call.trimmed_messages,
                 "cache_hit": call.cache_hit, "used_fallback": call.used_fallback, "error": call.error,
+                **call.tags,
             },
         )  # fmt: skip
         row = LlmCallRow(

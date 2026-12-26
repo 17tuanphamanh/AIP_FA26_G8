@@ -188,7 +188,7 @@ def assert_forbidden(state: dict[str, Any], frm: str, to: str, rule_id: str, **k
     assert exc.value.rule_id == rule_id
 
 
-@pytest.mark.parametrize("decision", ["deny", "approval_required"])
+@pytest.mark.parametrize("decision", ["deny", "approval_required", "technical_l2"])
 def test_f1_rule_cannot_be_bypassed(decision: str) -> None:
     state = {**clean_state(), "risk": {"policy_decision": decision}}
     assert_forbidden(state, "S_ASSESSING", "S_EXECUTING", "F1_rule_bypass")
@@ -204,8 +204,35 @@ def test_f1_uses_fields_being_written() -> None:
 
 def test_f1_near_miss_allow_passes() -> None:
     assert transition_ok(clean_state(), "S_ASSESSING", "S_EXECUTING")
-    # decided_by=llm, không khớp luật nào → policy_decision None → không bị F1 chặn.
-    assert transition_ok({**clean_state(), "risk": {"policy_decision": None}}, "S_ASSESSING", "S_EXECUTING")
+    # `full_auto` (EVAL_MODE): không có quyết định rủi ro → F1 không chặn, B17 kiểm lại luật.
+    assert transition_ok({**clean_state(), "risk": None}, "S_ASSESSING", "S_EXECUTING")
+
+
+@pytest.mark.parametrize("decision", [None, "allow"])
+def test_f1_blocks_every_llm_decision(decision: str | None) -> None:
+    """D-104 D05 (R3A): LLM không bao giờ mở được S_EXECUTING — trước đây `decided_by=llm`, không luật nào khớp thì F1 cho qua."""
+    state = {**clean_state(), "risk": {"decided_by": "llm", "policy_decision": decision, "calibrated_prob": 0.01}}
+    assert_forbidden(state, "S_ASSESSING", "S_EXECUTING", "F1_rule_bypass")
+
+
+# ---- D-104 D04 (R3A): luật cấm → S_REJECTED ------------------------------------------------------------------------------
+
+
+def test_rule_deny_may_reject_from_assessing() -> None:
+    state = {**clean_state(), "risk": None}
+    risk = {"decided_by": "rule", "policy_decision": "deny"}
+    assert transition_ok(state, "S_ASSESSING", "S_REJECTED", fields={"risk": risk})  # xét giá trị sắp ghi
+    for frm in ("S_EXECUTING", "S_RETRIEVING", "S_CLARIFYING"):
+        assert not transition_ok(state, frm, "S_REJECTED", fields={"risk": risk}), frm
+
+
+@pytest.mark.parametrize(
+    "risk",
+    [None, {"decided_by": "llm", "policy_decision": "deny"}, {"decided_by": "rule", "policy_decision": "technical_l2"},
+     {"decided_by": "rule", "policy_decision": "approval_required"}, {"decided_by": "rule", "policy_decision": None}],
+)  # fmt: skip
+def test_only_rule_deny_may_reject_from_assessing(risk: dict[str, Any] | None) -> None:
+    assert not transition_ok({**clean_state(), "risk": risk}, "S_ASSESSING", "S_REJECTED")
 
 
 @pytest.mark.parametrize("result", ["timeout", "rejected", None])

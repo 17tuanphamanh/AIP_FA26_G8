@@ -155,11 +155,14 @@ export const STATUS_TABS: readonly { key: "open" | "closed"; label: string }[] =
 
 /**
  * Lý do KHOÁ "Đã hoàn tất" (null = mở):
- * - `is_deny_case` (mọi E5 — backend/app/audit/handoff.py): B20 [Chốt] nguyên tắc 5, server trả 422.
+ * - `is_deny_case`, hoặc E5 với lý do KHÁC `technical_l2`: B20 [Chốt] nguyên tắc 5, server trả 422. Chỉ ca luật `technical_l2` giao
+ *   kỹ thuật viên điều tra (D-104 R3) là E5 hoàn tất được; ca E5 cũ (`policy_deny`, `recheck_failed`…) vẫn khoá.
  * - E6 (hết hạn duyệt): B20 §4.3 + decisions.md mục 2 Q2 [Chốt] — L2 không hoàn tất tay (12b Q-fe-21).
+ * Cùng luật với `cannot_complete` ở backend/app/domain/escalation_close.py (server vẫn là nơi quyết định).
  */
-export function completedLock(item: Pick<EscalationQueueItem, "is_deny_case" | "exit_code">): string | null {
-  if (item.is_deny_case) return "Không dùng với ca không đủ điều kiện tự xử lý — không thực hiện lại hành động";
+export function completedLock(item: Pick<EscalationQueueItem, "is_deny_case" | "exit_code" | "reason_detail">): string | null {
+  if (item.is_deny_case || (item.exit_code === "E5" && item.reason_detail !== "technical_l2"))
+    return "Không dùng với ca không đủ điều kiện tự xử lý — không thực hiện lại hành động";
   if (item.exit_code === "E6") return "Không dùng với ca quá hạn chờ duyệt — L2 không hoàn tất tay";
   return null;
 }

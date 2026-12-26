@@ -230,6 +230,15 @@ def test_log4_step_filter() -> None:
     assert r.route is None and r.decided_by is None
 
 
+def test_log4_deny_keeps_the_v11_label() -> None:
+    """D-104 R3A: luật cấm ghi `route=DENY`; hợp đồng v1.1 chỉ có 3 tuyến và số cũ ghi ca này là ESCALATE_L2 → collect giữ nhãn đó."""
+    db = full_db()
+    db.audit = [a for a in db.audit if a["step"] != "B13/B14"]
+    log4(db, route="DENY", decided_by="rule", raw_prob=None, p_method=None)
+    r = collect(db, scn(), TID, META, started_at=START)
+    assert (r.route, r.decided_by, r.raw_prob) == ("ESCALATE_L2", "rule", None)
+
+
 def test_log4_dup_same_route_keep_one() -> None:
     db = full_db()
     log4(db)

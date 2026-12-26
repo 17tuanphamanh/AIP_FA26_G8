@@ -9,7 +9,6 @@ Chạy: `uv run pytest ml_service/tests -o pythonpath=ml_service`.
 """
 
 import threading
-import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -54,20 +53,33 @@ def test_queued_past_client_timeout_is_dropped_without_running_model(settings: M
         def first() -> None:
             results["first"] = c.post("/rerank", json={"query": "q1", "passages": ["a"]}, headers=auth)
 
-        def late() -> None:  # chờ hàng lâu hơn 0,2 s backend chịu chờ
-            results["late"] = c.post("/rerank", json={"query": "q2", "passages": ["a"]}, headers={**auth, "X-Client-Timeout": "0.2"})
+        def late(name: str, query: str) -> None:  # chỉ chờ hàng tối đa 0,2 s
+            results[name] = c.post("/rerank", json={"query": query, "passages": ["a"]},
+                                   headers={**auth, "X-Client-Timeout": "0.2"})
 
-        t1, t2 = threading.Thread(target=first, daemon=True), threading.Thread(target=late, daemon=True)
+        t1 = threading.Thread(target=first, daemon=True)
+        t2 = threading.Thread(target=late, args=("late", "q2"), daemon=True)
+        t3 = threading.Thread(target=late, args=("later", "q3"), daemon=True)
         t1.start()
-        assert reranker.entered.wait(WAIT_S), "rerank giả chưa chạy"
-        t2.start()
-        time.sleep(0.5)  # "late" đang chờ hàng, đã quá 0,2 s
-        reranker.release.set()
-        t1.join(WAIT_S)
-        t2.join(WAIT_S)
-    assert results["first"].status_code == 200
-    assert (results["late"].status_code, results["late"].json()) == (503, {"error": "abandoned"})
-    assert reranker.queries == ["q1"]  # q2 KHÔNG chạy model
+        try:
+            assert reranker.entered.wait(WAIT_S), "rerank giả chưa chạy"
+            t2.start()
+            t2.join(1.5)  # phải trả 503 khi q1 vẫn đang chạy, không đợi nhả gate
+            t3.start()
+            t3.join(1.5)  # timeout q2 không được nhả gate đang thuộc q1
+            abandoned_while_held = "late" in results and "later" in results and "first" not in results
+        finally:
+            reranker.release.set()
+            for t in (t1, t2, t3):
+                if t.ident is not None:
+                    t.join(WAIT_S)
+        assert abandoned_while_held, "request hết hạn phải trả sớm khi model cũ vẫn giữ gate"
+        assert results["first"].status_code == 200
+        for name in ("late", "later"):
+            assert (results[name].status_code, results[name].json()) == (503, {"error": "abandoned"})
+        assert reranker.queries == ["q1"]  # q2/q3 KHÔNG chạy model
+        assert c.post("/rerank", json={"query": "q4", "passages": ["a"]}, headers=auth).status_code == 200
+        assert reranker.queries == ["q1", "q4"]  # gate được nhả đúng khi q1 kết thúc
 
 
 def test_within_client_timeout_runs_normally(client: TestClient, auth: dict[str, str]) -> None:

@@ -53,13 +53,14 @@ from app.core.clock import Clock
 from app.db.escalations import SqlEscalationStore
 from app.db.hours_mode import SqlHoursModeStore, StaticHoursMode
 from app.db.identity import SqlIdentityReads
+from app.db.risk_reviews import SqlRiskReviewStore
 from app.db.runtime import SqlDeadlineStore, SqlEffectStore, SqlSpanSink, SqlTurnStore
 from app.db.session import Engines
 from app.db.tickets import SqlTicketStore
 from app.domain.approval import Roster
 from app.executor.plans import check_plans
 from app.executor.txlog import SqlTxLog
-from app.graph.builder import build_graph, fake_nodes, real_nodes
+from app.graph.builder import build_graph, fake_nodes, real_nodes, with_risk_review
 from app.graph.checkpoint import open_postgres_saver
 from app.graph.fakes import (
     Executor,
@@ -74,6 +75,7 @@ from app.graph.lock import PgTicketLock
 from app.graph.ports import (
     ApprovalRepo,
     DeadlineStore,
+    RiskReviews,
     TicketRepo,
     ToolCaller,
     TurnStore,
@@ -84,6 +86,9 @@ from app.guard.output import OutputGuard
 from app.guard.patterns import check_guard
 from app.guard.privacy import guard_from_settings
 from app.llm import LlmPort
+from app.llm.config import B14ReviewCfg
+from app.llm.ports import SampleLlmPort
+from app.llm.registry import Prompt
 from app.llm.wiring import check_llm, open_llm
 from app.ml import MlClient, MlPort
 from app.notify.child import ChildAwareNotifier, UserNotifier
@@ -100,6 +105,7 @@ from app.rag.retriever import RagConfig, Retriever
 from app.rag.vector_store import QdrantIndex
 from app.risk.calibrator import Calibrator, load_calibrator
 from app.risk.estimator import LlmRiskEstimator
+from app.risk.review_sampler import ReviewSampler, load_review_prompt
 from app.risk.strategy import Strategy, check_strategy
 from app.settings import (
     Settings,
@@ -130,6 +136,7 @@ class Runtime:
     turns: TurnStore
     tickets: TicketRepo  # create, get (API); B20
     approvals: ApprovalRepo  # lock_row (route duyệt); create/close (B15/B16)
+    risk_reviews: RiskReviews | None = None  # D-104 R2: None = `ENABLE_RISK_REVIEW` tắt → worker không quét hạn xác minh
 
 
 def fake_approver(settings: Settings) -> str | None:
@@ -152,12 +159,30 @@ def fake_scenario(settings: Settings) -> FakeScenario:
     return StackScenario(settings.fake_scenario, delay=settings.fake_node_delay or 0.0)
 
 
+def risk_review_enabled(settings: Settings) -> bool:
+    """`ENABLE_RISK_REVIEW` chỉ ở dev/test tới khi R5 xanh (D-104): B12 thật đã nối (R4b) nhưng chưa có nguồn ghi chú L1/điều khoản và chưa
+    đo đầu-cuối. Gọi trước mọi kết nối, cả backend lẫn worker (hai bên phải cùng đồ thị)."""
+    if settings.enable_risk_review:
+        settings.require_dev_fakes("ENABLE_RISK_REVIEW (node chờ L1 xác minh, M5 rework R2)")
+    return settings.enable_risk_review
+
+
+def open_risk_sampler(
+    settings: Settings, cfg: B14ReviewCfg | None, llm: SampleLlmPort, prompt: Prompt | None, clock: Clock
+) -> ReviewSampler | None:
+    """R4b: bộ gọi 5 mẫu, cùng gateway với mọi node. Cờ tắt hoặc `llm.yaml` không có `b14_review` → None (B12 không gọi model)."""
+    if cfg is None or prompt is None or not risk_review_enabled(settings):
+        return None
+    return ReviewSampler(llm, prompt, timeout_s=cfg.timeout_s, deadline_s=cfg.deadline_s, clock=clock)
+
+
 def m5_strategy(settings: Settings) -> Strategy:
     """6C P1 (Q-6C-1 = B): kiểm `Settings.strategy` lúc khởi động. `manual` (P8 — chỉ tính giải tích ở harness) → từ chối ở MỌI chế
-    độ; chiến lược chỉ-để-so-sánh (D-67: `llm_only`, `full_auto`) khi không EVAL_MODE → `StrategyNotAllowed` (cổng 6). Gọi ở
+    độ; chiến lược chỉ-để-so-sánh (`llm_only`, `full_auto`, `hybrid_guarded`) khi không EVAL_MODE → `StrategyNotAllowed` (cổng 6). Gọi ở
     `open_runtime` TRƯỚC DB (backend + worker, N5) và lại ở `_open` (lớp thứ hai cho nơi dựng runtime không qua `open_runtime`).
     D-67: ngoài EVAL_MODE chiến lược lúc vận hành do DB quyết (`m5_strategy_changes`, chụp lên ticket lúc tạo) — `STRATEGY` chỉ có
-    nghĩa khi EVAL_MODE; `rule_only`/`hybrid_guarded` đặt ở env ngoài EVAL_MODE được chấp nhận nhưng BỊ BỎ QUA (log cảnh báo)."""
+    nghĩa khi EVAL_MODE; `rule_only` đặt ở env ngoài EVAL_MODE được chấp nhận nhưng BỊ BỎ QUA (log cảnh báo). D-104 (R3B): môi trường
+    vận hành đang đặt `STRATEGY=hybrid_guarded` sẽ không khởi động — đổi env sang `hybrid`."""
     strategy = settings.strategy
     if strategy == "manual":
         raise RuntimeError(MANUAL_REFUSED)
@@ -194,6 +219,7 @@ async def open_runtime(
     sla_minutes = approval_sla_minutes(settings)  # 4b P12 — trước mọi kiểm khác và mọi kết nối (dev/test mới được đè)
     approver_id = fake_approver(settings)  # trước mọi kết nối: sai môi trường → không khởi động
     scenario = fake_scenario(settings)  # như trên (2b-4)
+    review_prompt = load_review_prompt(settings.config_dir) if risk_review_enabled(settings) else None  # như trên (D-104 R2, R4b)
     ml_token = settings.require_ml_token()  # như trên (3-Q21)
     llm_setup = check_llm(settings)  # như trên (3-Q26, PLAN-3d Q-3d-13): LLM_BACKEND, pricing, prompt, preset
     check_guard(settings)  # như trên (3e): file mẫu guard hỏng → không khởi động
@@ -240,6 +266,7 @@ async def open_runtime(
             executor=executor if executor is not None else RefusingExecutor(SqlTxLog(engines.main, clock)),
             approval_sla_minutes=sla_minutes, approvers=approvers,
             calibrator=calibrator,
+            risk_sampler=open_risk_sampler(settings, llm_setup.config.b14_review, llm, review_prompt, clock),
         )  # fmt: skip
         yield await stack.enter_async_context(opened)
 
@@ -261,7 +288,8 @@ def approver_users(settings: Settings, engines: Engines, sink: SecurityEventWrit
 def select_nodes(settings: Settings, deps: NodeDeps) -> dict[str, NodeFn]:
     """3-Q32 cách A: `FAKE_SCENARIO` đặt → toàn bộ node giả (gate2 không đổi); không đặt → node giả + node
     thật đã có (`builder.real_nodes`)."""
-    return fake_nodes(deps) if settings.fake_scenario is not None else real_nodes(deps)
+    nodes = fake_nodes(deps) if settings.fake_scenario is not None else real_nodes(deps)
+    return with_risk_review(nodes, deps) if risk_review_enabled(settings) else nodes
 
 
 @asynccontextmanager
@@ -269,7 +297,7 @@ async def _open(
     settings: Settings, engines: Engines, clock: Clock, *, can_execute: bool, directory: ToolCaller,
     approver_id: str | None, scenario: FakeScenario, ml: MlPort, rag: RagPort, llm: LlmPort, executor: Executor,
     approval_sla_minutes: int | None = None, approvers: Mapping[str, Roster] | None = None,
-    calibrator: Calibrator | None = None,
+    calibrator: Calibrator | None = None, risk_sampler: ReviewSampler | None = None,
 ) -> AsyncIterator[Runtime]:  # fmt: skip
     m5_strategy(settings)  # lớp thứ hai (6C P1): D-67 — NodeDeps không còn mang chiến lược, nên kiểm ở đây thay cho `strategy=`
     deadlines = SqlDeadlineStore(engines.main)
@@ -279,6 +307,7 @@ async def _open(
     privacy = guard_from_settings(settings)
     outbox = email_outbox_from_settings(settings, engines.main, privacy, clock)  # None = email tắt (hoặc EVAL_MODE)
     approvals = SqlApprovals(engines.main) if outbox is None else EmailingApprovals(engines.main, ApproverEmailNotice(outbox))
+    reviews = SqlRiskReviewStore(engines.main) if risk_review_enabled(settings) else None
     inner: UserNotifier = LoggingNotifier() if outbox is None else EmailingNotifier(LoggingNotifier(), outbox)
     deps = NodeDeps(
         notifier=ChildAwareNotifier.on_engine(engines.main, inner), approvals=approvals, executor=executor, txlog=SqlTxLog(engines.main, clock),
@@ -303,12 +332,14 @@ async def _open(
         calibrator=calibrator, eval_mode=settings.eval_mode,
         # D-97: giả lập giờ hành chính (Trưởng BP bật) — EVAL_MODE bỏ qua (số đo luôn theo giờ thật, như `eval/schedule`).
         hours_mode=StaticHoursMode() if settings.eval_mode else SqlHoursModeStore(engines.main),
+        risk_reviews=reviews, risk_review_window=timedelta(hours=settings.risk_review_hours),
+        risk_sampler=risk_sampler, risk_evidence=None,  # R4b: chưa có nơi lưu ghi chú L1/điều khoản đã xác nhận → cổng đóng, 0 lần gọi
     )  # fmt: skip
     async with open_postgres_saver(
         settings.database_url, max_size=settings.checkpoint_pool_size
     ) as saver:
         runner = Runner(
-            build_graph(select_nodes(settings, deps), saver),
+            build_graph(select_nodes(settings, deps), saver, risk_review=risk_review_enabled(settings)),
             lock=PgTicketLock(engines.lock), turns=turns, audit=AuditWriter(engines.main),
             effects=SqlEffectStore(engines.main), spans=SqlSpanSink(engines.main), clock=clock,
             turn_budget_s=settings.turn_budget_s, safety_margin_s=settings.safety_margin_s,
@@ -318,4 +349,4 @@ async def _open(
             max_recover_attempts=settings.max_recover_attempts, tickets=tickets, txlog=deps.txlog,
         )  # fmt: skip
         yield Runtime(runner=runner, deadlines=deadlines, turns=turns, tickets=tickets,
-                      approvals=approvals)  # fmt: skip
+                      approvals=approvals, risk_reviews=reviews)  # fmt: skip

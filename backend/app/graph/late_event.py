@@ -22,7 +22,13 @@ from typing import Any, Final, Literal
 
 from langgraph.types import StateSnapshot
 
-from app.domain.states import S_CLARIFYING, S_CONFIRMING, S_NEW, S_PENDING_APPROVAL
+from app.domain.states import (
+    S_ASSESSING,
+    S_CLARIFYING,
+    S_CONFIRMING,
+    S_NEW,
+    S_PENDING_APPROVAL,
+)
 from app.graph.runner import Runner, RunResult
 
 # Node chờ → (trạng thái lúc chờ, bước ghi audit, loại sự kiện hợp lệ) — P1 mục 6.
@@ -31,8 +37,10 @@ WAITS: Final[Mapping[str, tuple[str, str, frozenset[str]]]] = {
     "approval_wait": (S_PENDING_APPROVAL, "B16", frozenset({"approved", "rejected", "timeout"})),
     "confirm_wait": (S_CONFIRMING, "B19", frozenset({"confirmed", "unresolved", "timeout"})),
     "parent_reply_wait": (S_CONFIRMING, "B5", frozenset({"reply", "timeout"})),
+    # D-104 R2: chờ ở trạng thái ĐANG XỬ LÝ → bên gọi phải truyền `wait_node`. Không nhận `timeout`: quá hạn không chạy đồ thị (R2-a).
+    "risk_review_wait": (S_ASSESSING, "B14", frozenset({"review_verified"})),
 }
-_STEP_OF_STATUS: Final = {S_CLARIFYING: "B11", S_PENDING_APPROVAL: "B16", S_CONFIRMING: "B19"}
+_STEP_OF_STATUS: Final = {S_CLARIFYING: "B11", S_PENDING_APPROVAL: "B16", S_CONFIRMING: "B19", S_ASSESSING: "B14"}
 
 type Source = Literal["user", "worker"]
 
@@ -132,11 +140,12 @@ async def deliver_event(
     *,
     source: Source = "user",
     session_id: str | None = None,
+    wait_node: str | None = None,
 ) -> RunResult:
-    """Giao sự kiện và chờ trọn lượt (worker, test)."""
+    """Giao sự kiện và chờ trọn lượt (worker, test). `wait_node` như `start_event`."""
     async with runner.hold(ticket_id):
         await _guard(runner, ticket_id, expected_status, event, source=source,
-                     missing_is_late=False, late_extra=None)  # fmt: skip
+                     missing_is_late=False, late_extra=None, wait_node=wait_node)  # fmt: skip
         result = await runner.resume_locked(ticket_id, event, session_id=session_id)
     await runner.after_turn(result)  # SAU khi nhả khoá: con kết thúc → đánh thức cha (2b-Q7)
     return result

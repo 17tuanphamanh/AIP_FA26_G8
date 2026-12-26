@@ -86,13 +86,15 @@ from app.domain.override import DecisionTrail, OverrideRecord
 from app.domain.session_memory import FollowUpSource
 from app.domain.states import S_ESCALATED
 from app.domain.ticket_state import ExecutionResult
-from app.graph.builder import build_graph, fake_nodes, real_nodes
+from app.graph.builder import build_graph, fake_nodes, real_nodes, with_risk_review
 from app.graph.checkpoint import make_serde
 from app.graph.fakes import ApproverUsers, FakeScenario, NodeDeps
 from app.graph.ports import SpanRecord, TicketBusy, ToolCaller
+from app.graph.review_source import EvidenceSource
 from app.graph.runner import Runner
 from app.llm import LlmPort
 from app.notify.child import ChildAwareNotifier
+from app.risk.review_sampler import ReviewSampler
 from app.settings import (
     DedupConfig,
     Settings,
@@ -117,6 +119,7 @@ from tests.fakes.identity import (
 )
 from tests.fakes.llm import make_gateway
 from tests.fakes.rag import FakeRag
+from tests.fakes.risk_reviews import MemoryRiskReviews
 from tests.fakes.vpn import SeedVpn
 
 LOCKOUT = timedelta(minutes=15)
@@ -312,7 +315,9 @@ class MemoryDeadlines:
                 return self.tickets.rows[c]["final"] is not None and idle(c)
 
             def approving(c: str) -> bool:
-                return idle(c) and any(a["ticket_id"] == c and a["status"] == "pending" for a in self.approvals.values())
+                assert self.tickets is not None
+                return idle(c) and (self.tickets.reviewing(c) or any(
+                    a["ticket_id"] == c and a["status"] == "pending" for a in self.approvals.values()))  # fmt: skip
 
             unsent = any(n["parent_ticket_id"] == tid and n["delivered_at"] is None for n in self.tickets.notices)
             ready = all(ended(c) or approving(c) or self._pending_needs(c) for c in kids) and (
@@ -333,7 +338,8 @@ class MemoryDeadlines:
             parent = r["parent_ticket_id"]
             asking = sorted((n for n in self.tickets.notices if n["child_ticket_id"] == tid and n["needs"] != "none"),
                             key=lambda n: (n["created_at"], n["notice_id"]))  # fmt: skip
-            waiting_l1 = any(a["ticket_id"] == tid and a["status"] == "pending" for a in self.approvals.values())
+            waiting_l1 = self.tickets.reviewing(tid) or any(
+                a["ticket_id"] == tid and a["status"] == "pending" for a in self.approvals.values())  # fmt: skip
             if not (parent and r["final"] is None and asking and not waiting_l1 and self.tickets.rows[parent]["final"] is not None):
                 continue
             last = asking[-1]
@@ -620,6 +626,10 @@ class MemoryTickets:
         self.audit: MemoryAudit | None = None  # harness nối — `open_candidates` đọc `intent` từ dòng audit B3 (như SQL)
         self.open_candidates_error: BaseException | None = None  # M1: tiêm lỗi đọc store báo trùng
         self.session_exit_count_error: BaseException | None = None  # Q13c: tiêm lỗi đếm ticket cùng phiên (B20)
+        self.reviews: MemoryRiskReviews | None = None  # harness nối — D-104 R2: con đang chờ L1 xác minh cũng là "đã dừng"
+
+    def reviewing(self, ticket_id: str) -> bool:
+        return self.reviews is not None and self.reviews.active(ticket_id)
 
     def register(
         self, ticket_id: str, created_at: datetime, *, is_parent: bool = False,
@@ -788,7 +798,7 @@ class MemoryTickets:
             running = any(t["ended_at"] is None for t in self._turns.of(cid))  # như SQL: còn lượt mở → chưa kết thúc
             approving = any(a["ticket_id"] == cid and a["status"] == "pending" for a in self.approvals_table.values())
             out.append(ChildView(cid, child_index(cid), final.final_state if final and not running else None, pending,
-                                 approving and not running))
+                                 approving and not running, self.reviewing(cid) and not running))
         return out
 
     async def deliver_round(self, parent_id: str, round_no: int, notice_ids: Sequence[int], at: datetime) -> str:
@@ -830,7 +840,7 @@ class MemoryTickets:
             out.append(ChildHandoffRow(
                 cid, cid in started, final.final_state if final else None, any(r["ticket_id"] == cid for r in self.txlog.rows),
                 any(a["ticket_id"] == cid and a["status"] == "pending" for a in self.approvals_table.values()),
-                asking[-1]["needs"] if asking else None,
+                asking[-1]["needs"] if asking else None, self.reviewing(cid),
             ))  # fmt: skip
         return out
 
@@ -940,6 +950,7 @@ class MemoryEscalations:
         return None if r is None else EscalationHead(
             escalation_id=r["escalation_id"], ticket_id=r["ticket_id"], exit_code=r["exit_code"],
             is_deny_case=r["is_deny_case"], closed_at=r["closed_at"], tier=r.get("tier", 2), assigned_to=r.get("assigned_to"),
+            reason_detail=r["reason_detail"],
         )  # fmt: skip
 
     async def claim(self, req: ClaimRequest) -> ClaimOutcome:
@@ -967,6 +978,8 @@ class MemoryEscalations:
             return "closed"
         if r.get("tier", 2) != 2:
             return "already_raised"
+        if r.get("assigned_to") not in (None, req.raised_by):
+            return "taken"
         r.update(tier=3, raised_at=req.at, raised_by=req.raised_by, raise_target=req.target, raise_note=req.note,
                  assigned_to=None, assigned_at=None)  # fmt: skip
         if self._audit is not None:
@@ -991,12 +1004,15 @@ class MemoryEscalations:
             r["new_ticket_id"] = new_ticket_id
 
     async def close(self, req: CloseRequest, *, reopen: ReopenHook | None = None) -> ClosedEscalation | None:
-        """Như SQL: đóng nếu còn mở (không `await` giữa kiểm và ghi → hai lần đóng: một thắng); `tickets.close_reason` chỉ khi
+        """Như SQL: đóng nếu còn mở, đúng cấp, chưa ai nhận hoặc chính người đóng đang giữ (không `await` giữa kiểm và ghi → hai lần
+        đóng: một thắng); `tickets.close_reason` chỉ khi
         `S_ESCALATED` và còn NULL; một dòng audit `B20`/`escalation_closed` vào `MemoryAudit` (nếu có). Móc `reopen` cần
         transaction SQL — bản giả không hỗ trợ."""
         assert reopen is None, "MemoryEscalations: móc reopen chỉ có ở SqlEscalationStore"
         r = next((r for r in self.rows if r["escalation_id"] == req.escalation_id), None)
         if r is None or r["closed_at"] is not None or r.get("tier", 2) != req.tier:
+            return None
+        if r.get("assigned_to") not in (None, req.closed_by):
             return None
         r.update(closed_at=req.at, close_result=req.close_result, closed_by=req.closed_by, close_note=req.close_note,
                  user_message=req.user_message)  # fmt: skip
@@ -1085,7 +1101,11 @@ class GraphHarness:
     approver_users: ApproverUsers | None = None
     dedup: DedupConfig | None = None  # M1: None = `config/dedup.yaml`
     roster_in_ad: bool = True  # gộp `ROSTER_CHAIN` (seed.json) vào `ad` — chỉ khi `directory` None
+    risk_review: bool = False  # D-104 R2: `ENABLE_RISK_REVIEW` — bật thì đồ thị có node `risk_review_wait`
+    risk_sampler: ReviewSampler | None = None  # R4b: 5 mẫu B14; None = B12 không gọi model
+    risk_evidence: EvidenceSource | None = None  # R4b: None như runtime (chưa có nguồn thật); test truyền bản giả tường minh
     tickets: MemoryTickets = field(init=False)
+    risk_reviews: MemoryRiskReviews = field(init=False)
     notices: "MemoryNoticeStore" = field(init=False)  # Phase 5 T20b: `child_notices` giả (ghi vào `tickets.notices`)
     escalations: MemoryEscalations = field(init=False)
     approvals: MemoryApprovals = field(init=False)
@@ -1119,6 +1139,8 @@ class GraphHarness:
         self.approvals = MemoryApprovals(self.deadlines, clock=self.clock, users=self.auth_store.users,
                                          audit=self.audit, tickets=self.tickets)  # fmt: skip
         self.escalations = MemoryEscalations(self.tickets)
+        self.risk_reviews = MemoryRiskReviews(self.tickets, self.audit, self.auth_store.users)
+        self.tickets.reviews = self.risk_reviews
         self.lock = MemoryTicketLock(self.lock_timeout)
         if isinstance(self.identity, MemoryIdentity):
             self.identity.add_session(
@@ -1144,11 +1166,17 @@ class GraphHarness:
             enable_query_rewrite=self.enable_query_rewrite,
             grounding_gate_actions=self.grounding_gate_actions, approvers=self.approvers,
             approver_users=self.approver_users, dedup=self.dedup or get_dedup(),
+            risk_reviews=self.risk_reviews if self.risk_review else None,
+            risk_sampler=self.risk_sampler, risk_evidence=self.risk_evidence,
         )  # fmt: skip
 
     def _make_runner(self) -> Runner:
+        deps = self.deps()
+        nodes = (real_nodes if self.nodes == "real" else fake_nodes)(deps)
+        if self.risk_review:
+            nodes = with_risk_review(nodes, deps)
         return Runner(
-            build_graph((real_nodes if self.nodes == "real" else fake_nodes)(self.deps()), self.saver),
+            build_graph(nodes, self.saver, risk_review=self.risk_review),
             lock=self.lock, turns=self.turns,
             audit=self.audit, effects=self.effects, spans=self.spans, clock=self.clock,
             turn_budget_s=self.turn_budget_s, safety_margin_s=self.safety_margin_s,

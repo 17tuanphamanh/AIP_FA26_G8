@@ -5,10 +5,14 @@ giữa `retrieve` và `expand`, xem c16).
 Thân của `Retriever.expand_for_answer` (PLAN-3c mục 2 tách file) — nhận thẳng instance `Retriever` để dùng lại
 `_call`/`RagConfig`/`clock` của nó (một nơi retry Qdrant duy nhất), không lặp logic. Import `_Counter`, `_Transient`,
 `content_of` ngược từ `retriever.py`; module đó chỉ nạp `expand` muộn (trong hàm), nên không vòng lúc nạp module.
+
+A-03: mỗi chunk trúng phải CÒN trong cửa sổ đọc lại (đã lọc quyền + `enabled`), đúng mã/bản/vị trí, có nội dung và `token_count` > 0.
+Thiếu → `RetrievalSystemError("expand", detail="anchor")` (E2): collection đã ghim mà mất chunk vừa trúng là index bất nhất, không phải
+"KB không có bài". Chunk liền kề không thay được anchor.
 """
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from qdrant_client.models import FieldCondition, MatchValue, Range
 
@@ -57,6 +61,8 @@ async def expand(
                         "expand", retries.total, kb_version=kb_version, detail=str(e)
                     ) from e
                 pts = sorted(pts, key=lambda p: (p.payload or {})["seq"])
+                if not any(_is_anchor(p.payload or {}, c) for p in pts):
+                    raise RetrievalSystemError("expand", retries.total, kb_version=kb_version, detail="anchor")
                 blocks.append(
                     EvidenceBlock(
                         anchor_chunk_id=c.chunk_id,
@@ -73,6 +79,18 @@ async def expand(
         if turn_bound:  # hết khung vì hạn cả lượt (9.0), không phải vì expand chậm quá rag_deadline_s
             raise TurnBudgetExceeded("rag:expand") from None
         raise RetrievalSystemError("expand", retries.total, kb_version=kb_version, detail="deadline") from None
+
+
+def _is_anchor(payload: dict[str, Any], c: ChunkRef) -> bool:
+    """Điểm đúng là chunk `c` (cùng mã, tài liệu, bản, vị trí) và có nội dung dùng được."""
+    tokens = payload.get("token_count")
+    return (
+        (payload.get("chunk_id"), payload.get("doc_id"), payload.get("version"), payload.get("seq"))
+        == (c.chunk_id, c.doc_id, c.version, c.seq)
+        and type(tokens) is int  # loại cả bool
+        and tokens > 0
+        and bool(content_of(payload).strip())
+    )
 
 
 def trim_to_budget(blocks: list[EvidenceBlock], max_tokens: int) -> list[EvidenceBlock]:

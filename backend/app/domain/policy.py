@@ -10,7 +10,8 @@ tập bị lọc ở `fact_view` → coi như thiếu), `requester.*` (`Requeste
 
 **Lúc chạy** [Chốt]: fact thiếu → điều kiện SAI (kể cả `is_false`, `ne`, `not_in`) — luật `allow` không bao giờ khớp nhờ
 thiếu dữ liệu. Kiểu chặt: `bool` không so bằng/không so lớn nhỏ với số (`bool` là lớp con của `int`), khác kiểu → SAI.
-Nhiều luật khớp → chặt nhất thắng `deny > approval_required > allow` (`strictest`).
+Nhiều luật khớp → chặt nhất thắng `deny > approval_required > technical_l2 > allow` (`strictest`; `technical_l2` — D-104, M5 rework R3A:
+đủ căn cứ kỹ thuật để giao L2 điều tra, không cho phép thực thi).
 
 **Giờ hành chính** (11.2): đổi thời điểm sang `tz`, thứ ISO ∈ `weekdays` và `start ≤ giờ < end`; không xét ngày lễ.
 `tz` phải nạp được bằng `ZoneInfo` (gói `tzdata`, Q-3h-5) — không nạp được → không khởi động.
@@ -40,14 +41,14 @@ from pydantic import (
 from app.domain.action import PARAM_TYPES
 from app.domain.facts import FACT_KEYS
 
-type Decision = Literal["allow", "approval_required", "deny"]
+type Decision = Literal["allow", "approval_required", "deny", "technical_l2"]
 type Op = Literal["eq", "ne", "in", "not_in", "lt", "lte", "gt", "gte", "is_true", "is_false"]
 type Scalar = str | int | float | bool
 # Kiểu CHẶT khi nạp luật: `[true]` không bị ép thành `(1,)`, `"1"` không thành số (soát S7 NGHI 1)
 type StrictScalar = StrictStr | StrictInt | StrictFloat | StrictBool
 type FactView = Mapping[str, Mapping[str, Any]]  # nguồn ("action", "action.facts", …) → {tên fact: giá trị}
 
-DECISION_RANK: Mapping[str, int] = {"allow": 1, "approval_required": 2, "deny": 3}  # chặt nhất thắng [Chốt]
+DECISION_RANK: Mapping[str, int] = {"allow": 1, "technical_l2": 2, "approval_required": 3, "deny": 4}  # chặt nhất thắng [Chốt]; D-104 D01
 
 # Danh sách trắng đường fact: nguồn → tên được phép.
 FACT_SOURCES: Mapping[str, frozenset[str]] = {

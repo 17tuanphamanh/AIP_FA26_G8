@@ -65,6 +65,18 @@ describe("t170: matchedView — applied / thua khác mức / thua cùng mức; [
     const view = matchedView([R("A", "allow", false), R("B", "approval_required", false), R("C", "deny", true), R("D", "deny", false)]);
     expect(view.kind === "rows" && view.rows.map((r) => r.result)).toStrictEqual([REPLACED_TEXT, REPLACED_TEXT, APPLIED_TEXT, SAME_LEVEL_TEXT]);
   });
+  it("D-104 D01: technical_l2 chặt hơn allow, thua approval_required và deny; có nhãn riêng", () => {
+    const wins = matchedView([R("A", "allow", false), R("T", "technical_l2", true), R("T2", "technical_l2", false)]);
+    expect(wins.kind === "rows" && wins.rows.map((r) => [r.decision, r.result])).toStrictEqual([
+      ["Cho phép", REPLACED_TEXT],
+      ["Chuyển kỹ thuật viên điều tra", APPLIED_TEXT],
+      ["Chuyển kỹ thuật viên điều tra", SAME_LEVEL_TEXT],
+    ]);
+    for (const stricter of ["approval_required", "deny"] as const) {
+      const loses = matchedView([R("T", "technical_l2", false), R("S", stricter, true)]);
+      expect(loses.kind === "rows" && loses.rows.map((r) => r.result)).toStrictEqual([REPLACED_TEXT, APPLIED_TEXT]);
+    }
+  });
   it("[] → không có luật khớp; undefined → chưa có dữ liệu; 2 applied → lỗi dữ liệu", () => {
     expect(matchedView([])).toStrictEqual({ kind: "empty" });
     expect(matchedView(undefined)).toStrictEqual({ kind: "missing" });
@@ -221,6 +233,8 @@ describe("t183 (soát bảo mật FAIL-1): luật 'applied' KHÔNG chặt nhất
     ["deny thua + allow applied", [R("D", "deny", false), R("A", "allow", true)]],
     ["approval_required thua + allow applied", [R("A", "allow", true), R("Q", "approval_required", false)]],
     ["deny thua + approval_required applied", [R("Q", "approval_required", true), R("D", "deny", false)]],
+    ["technical_l2 thua + allow applied", [R("A", "allow", true), R("T", "technical_l2", false)]],
+    ["approval_required thua + technical_l2 applied", [R("T", "technical_l2", true), R("Q", "approval_required", false)]],
   ])("%s → invalid", (_n, rules) => {
     expect(matchedView(rules)).toStrictEqual({ kind: "invalid" });
   });

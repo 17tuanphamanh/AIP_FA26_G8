@@ -43,13 +43,14 @@ class ChunkRef(BaseModel):
 
 class RiskDecision(BaseModel):
     decided_by: Literal["rule", "llm"]
-    policy_decision: Literal["allow", "approval_required", "deny"] | None
+    policy_decision: Literal["allow", "approval_required", "deny", "technical_l2"] | None
     matched_rule_id: str | None
     raw_prob: float | None
     calibrated_prob: float | None
     p_method: Literal["self_report", "sampling_k5"] | None
     risk_level: Literal["low", "medium", "high"]
-    route: Literal["AUTO", "HITL", "ESCALATE_L2"]
+    # `DENY` (D-104 R3A): luật cấm → kết thúc `S_REJECTED`, không duyệt, không L2. Bản ghi cũ của ca cấm mang `ESCALATE_L2` — vẫn đọc được.
+    route: Literal["AUTO", "HITL", "ESCALATE_L2", "DENY"]
     reason: str  # đọc được bởi người [Chốt nguyên tắc 2]
     thresholds: tuple[float, float] | None
 
@@ -153,6 +154,8 @@ class TicketState(TypedDict, total=False):
     action_plan_hash: str | None
     risk: RiskDecision | None
     approval_id: str | None
+    risk_review_id: str | None  # D-104 R2: hồ sơ L1 đang (hoặc vừa) xác minh; nội dung xác minh đọc từ bảng `risk_reviews`
+    risk_review_version: str | None  # R4b: mã băm hồ sơ lúc mở (`graph/review_source`) — B12 so lại sau khi L1 xác minh; None = không rõ
     # Bằng chứng duyệt — chuyển cấm số 2 kiểm trường này (P1 mục 4, 5.1.1); approval_wait đặt.
     approval_result: Literal["approved", "rejected", "timeout"] | None
     execution: ExecutionResult | None

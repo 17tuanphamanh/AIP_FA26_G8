@@ -104,7 +104,8 @@ export type EscalationQueueItem = {
 
 // Nguồn: B20-audit-escalate-L2.md §4.3 (`close_result`) + hợp đồng N-PA §4 — `POST /api/escalations/{id}/close` (route thật,
 // backend/app/api/escalations.py). Thân đúng 2 khoá; ghi chú bắt buộc 1–1000 ký tự. Thành công 200; 404 `not_found`; 409
-// `already_closed`; 422 fields ["close_result"] (ca deny/E5/E6 + `completed`) / ["note"]. Xoá khi: gen:api có kiểu này.
+// `already_closed`; 422 fields ["close_result"] (ca deny/E5/E6 + `completed`, trừ E5 `technical_l2` thật — D-104 R3) / ["note"].
+// Xoá khi: gen:api có kiểu này.
 export type EscalationCloseResult = "completed" | "confirmed_denial" | "reopened_as_new";
 export type EscalationCloseIn = { close_result: EscalationCloseResult; note: string; user_message?: string };
 // D-99: `POST /api/escalations/{id}/raise` thân `{target, note}`; `POST /claim` không thân.
@@ -181,13 +182,13 @@ export type ApprovalAffected = {
 };
 export type ApprovalRiskView = {
   decided_by: "rule" | "llm";
-  policy_decision: "allow" | "approval_required" | "deny" | null;
+  policy_decision: "allow" | "approval_required" | "deny" | "technical_l2" | null;
   matched_rule_id: string | null;
   raw_prob: number | null;
   calibrated_prob: number | null;
   p_method: "self_report" | "sampling_k5" | null;
   risk_level: "low" | "medium" | "high";
-  route: "AUTO" | "HITL" | "ESCALATE_L2";
+  route: "AUTO" | "HITL" | "ESCALATE_L2" | "DENY";
   reason: string;
   thresholds: [number, number] | null;
   calibrated: boolean;
@@ -235,6 +236,8 @@ export type PolicyValidateIn = { content: Record<string, unknown> };
 
 // Nguồn: backend/app/api/tickets.py @e510a6e (`Decision` ở domain/override.py). Xoá khi: route có response_model (nợ API #3).
 export type OverrideDecision = "AUTO" | "HITL" | "L2" | "ANSWER";
+/** Quyết định GỐC server suy từ audit: thêm `DENY` (luật từ chối, D-104 R3) — chỉ để đọc, không phải lựa chọn ghi đè. */
+export type OriginalDecision = OverrideDecision | "DENY";
 
 // Nguồn: backend/app/api/tickets.py @e510a6e (`OverrideReason` ở domain/override.py). Xoá khi: route có response_model (nợ API #3).
 export type OverrideReasonCode =
@@ -254,7 +257,7 @@ export type OverrideIn = { override_decision: OverrideDecision; reason_code: Ove
 // Xoá khi: route có response_model (nợ API #3).
 export type OverrideRecorded = {
   ticket_id: string;
-  original_decision: OverrideDecision;
+  original_decision: OriginalDecision;
   override_decision: OverrideDecision;
   reason_code: OverrideReasonCode;
   notices: string[];
@@ -431,8 +434,10 @@ export type LlmStatus = {
 // Hình dạng kiểm LÚC CHẠY (api/strategy.ts, dashboard.ts, approvals.ts, trace.ts, escalations.ts) — thân sai → 502.
 // Xoá khi: be-tuan8 merge, mọi route có response_model → `gen:api` thành nguồn kiểu (vẫn giữ kiểm lúc chạy).
 
-/** D-67: tập chọn được khi vận hành (`RUNTIME_SELECTABLE`). */
-export type RuntimeStrategy = "rule_only" | "hybrid" | "hybrid_guarded";
+/** Tập chọn được khi vận hành (`RUNTIME_SELECTABLE`, backend/app/risk/strategy.py; D-104 R3 bỏ `hybrid_guarded`). */
+export type RuntimeStrategy = "rule_only" | "hybrid";
+/** Giá trị ĐỌC ĐƯỢC ở lịch sử: `hybrid_guarded` còn trong các lần đổi cũ, không chọn được nữa. */
+export type RecordedStrategy = RuntimeStrategy | "hybrid_guarded";
 /** `GET /api/admin/strategy` (cũng là thân 200 của PUT). `llm_calibrated` thiếu khoá → FE coi là CHƯA hiệu chỉnh. */
 export type StrategyView = {
   strategy: RuntimeStrategy;
@@ -449,8 +454,8 @@ export type StrategyIn = { strategy: RuntimeStrategy; reason: string };
 export type StrategyChange = {
   changed_at: string;
   changed_by: string;
-  strategy_from: RuntimeStrategy;
-  strategy_to: RuntimeStrategy;
+  strategy_from: RecordedStrategy;
+  strategy_to: RecordedStrategy;
   reason: string;
 };
 /** `GET /api/admin/strategy/history?limit=` — mới nhất lên trước. */
@@ -482,7 +487,7 @@ export type StrategiesDashboard = {
 export type MatchedRule = {
   rule_id: string;
   description: string | null;
-  decision: "allow" | "approval_required" | "deny" | null;
+  decision: "allow" | "approval_required" | "deny" | "technical_l2" | null;
   applied: boolean;
 };
 

@@ -1,8 +1,9 @@
 """M2 (ĐP 08/11): tách `policy_deny` khỏi `llm_layer_disabled` KHÔNG đổi hình dạng `predictions.jsonl`.
 
 - Hợp đồng v1.1 không có trường lý do chuyển (`test_predictions.test_fields_exact` ghim tập trường; ở đây ghim riêng phần M2).
-- Dòng điểm log 4 (`step = 'B13/B14'`) của ca deny và ca lớp AI lỗi vẫn có đủ khoá `detail` mà `collect.LOG4_FIELDS` đọc; giá trị
-  `route`/`strategy` như trước, lý do mới chỉ nằm ở `detail.escalation_reason_detail` (collect không đọc).
+- Dòng điểm log 4 (`step = 'B13/B14'`) của ca deny và ca lớp AI lỗi vẫn có đủ khoá `detail` mà `collect.LOG4_FIELDS` đọc. D-104 R3A
+  (sửa có chủ ý): deny ghi `route=DENY` (collect đổi về nhãn v1.1 — `test_harness_collect.test_log4_deny_keeps_the_v11_label`), lớp AI
+  lỗi ghi `HITL`; trước đều là `ESCALATE_L2`.
 """
 
 import re
@@ -28,13 +29,14 @@ async def test_log4_row_of_deny_still_readable(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(b12_assess, "evaluate", lambda action, ctx: verdict)
     _, h, _ = await _node(_state())
     [row] = [r for r in h.audit.rows if r["step"] == LOG4_STEP]
-    assert (row["detail"]["route"], row["detail"]["strategy"], row["decided_by"]) == ("ESCALATE_L2", "hybrid", "rule")
+    assert (row["detail"]["route"], row["detail"]["strategy"], row["decided_by"]) == ("DENY", "hybrid", "rule")
     assert {"route", "strategy"} <= set(row["detail"]) and "kb_gap" not in row["detail"]  # kb_gap chỉ ca LLM, như trước
 
 
 @pytest.mark.asyncio
 async def test_log4_row_of_llm_down_still_readable() -> None:
-    _, h, _ = await _node(_state(intended_action=_action(owner=False)))
+    """Lượt đo (EVAL_MODE) — đường estimator bản cũ chỉ còn ở đây từ R3B."""
+    _, h, _ = await _node(_state(intended_action=_action(owner=False)), eval_mode=True)
     [row] = [r for r in h.audit.rows if r["step"] == LOG4_STEP]
     assert (row["event"], row["detail"]["route"], row["detail"]["strategy"], row["decided_by"]) == (
-        "llm_layer_disabled", "ESCALATE_L2", "hybrid", "llm")
+        "llm_layer_disabled", "HITL", "hybrid", "llm")

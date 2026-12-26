@@ -275,16 +275,32 @@ async def test_requester_no_longer_valid_is_e5(users: tuple[dict[str, Any], ...]
 
 
 async def test_beneficiary_terminated_is_e5() -> None:
-    """D-15 (sửa): người gửi active, người hưởng lợi terminated — ca đi qua duyệt (không luật nào khớp nhưng đã duyệt)."""
+    """D-15 (sửa): người gửi active, người hưởng lợi terminated — ca đã duyệt, luật hiện hành R18 (ngoài giờ, đòi duyệt) đứng sau phiếu (R3B).
+    Làm hộ người khác thì R20 không bao giờ khớp (đòi `target_is_other` false) nên ca này phải ở ngoài giờ."""
+    env = Env(AFTER_HOURS, ad_user("nv001"), ad_user("nv002", employment_status="terminated"))
+    action = _action(requested_for="nv002")
+    a_id = await env.approval(action, decide="approved")
+    out = await env.node(_approved_state(action, a_id))
+    assert (out["status"], out["exit_code"], out["escalation_reason_detail"]) == (S_ESCALATED, "E5", "person_no_longer_valid")
+    detail = env.detail("person_no_longer_valid")
+    assert (detail["policy_decision"], detail["matched_rule_id"]) == ("approval_required", "R18")  # luật khớp thật, không phải luật giả
+    # 4b P13/TQ-11: người đã duyệt (`l1_01`) tra trong CÙNG gather với người gửi + người hưởng lợi → 3 lời gọi (trước 4b: 2)
+    assert (detail["role"], env.ad.calls) == ("beneficiary", 3)
+    assert env.ad.calls_by[APPROVER] == 1
+    assert env.writes_total() == 0 and env.txlog.rows == []
+
+
+async def test_beneficiary_terminated_without_current_rule_stops_before_person_check() -> None:
+    """R3B: cùng phiếu đã duyệt nhưng TRONG giờ → không luật nào khớp (R18 đòi ngoài giờ, R20 đòi của chính mình) → E5 `recheck_failed`
+    TRƯỚC khi tra AD, 0 lời gọi ghi."""
     env = Env(IN_HOURS, ad_user("nv001"), ad_user("nv002", employment_status="terminated"))
     action = _action(requested_for="nv002")
     a_id = await env.approval(action, decide="approved")
     out = await env.node(_approved_state(action, a_id))
-    assert out["escalation_reason_detail"] == "person_no_longer_valid"
-    # 4b P13/TQ-11: người đã duyệt (`l1_01`) tra trong CÙNG gather với người gửi + người hưởng lợi → 3 lời gọi (trước 4b: 2)
-    assert (env.detail("person_no_longer_valid")["role"], env.ad.calls) == ("beneficiary", 3)
-    assert env.ad.calls_by[APPROVER] == 1
-    assert env.writes_total() == 0
+    assert (out["status"], out["exit_code"], out["escalation_reason_detail"]) == (S_ESCALATED, "E5", "recheck_failed")
+    detail = env.detail("recheck_failed")
+    assert (detail["recheck"], detail["matched_rule_id"]) == ("approval_without_rule", None)
+    assert env.ad.calls == 0 and env.writes_total() == 0 and env.txlog.rows == []
 
 
 # ---- [4–5] executor ---------------------------------------------------------------------------------------------------

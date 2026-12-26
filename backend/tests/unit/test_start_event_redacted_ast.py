@@ -40,6 +40,9 @@ ROLE_FUNC, ROLE_MODULE = "approval_role", "app.auth.authz"
 HIT_FUNCS = {"screen_hit": "hit_payload", "screen_hits": "reply_hits"}
 HIT_KEYS = frozenset(HIT_FUNCS)
 HIT_MODULE = "app.guard.screen"
+# D-104 R2 (25/12, nhánh M5 rework): `review` của `review_verified` — chỉ nhận lời gọi TRỰC TIẾP `verified_payload(...)` (import thẳng từ
+# `app.domain.risk_review`): mọi giá trị chép từ hồ sơ trong bảng, không chép chuỗi trong thân request (test hành vi: test_risk_review_domain).
+REVIEW_KEY, REVIEW_FUNC, REVIEW_MODULE = "review", "verified_payload", "app.domain.risk_review"
 REDACT_MODULE = "app.api.desk"
 REDACT_FUNCS = frozenset({"redact", "redact_reply_items"})  # T20b Q-T20b-8 = A
 EXPECTED_USER_TEXT = {
@@ -222,14 +225,16 @@ def check_call(tree: ast.Module, fn: Fn, outer: list[Fn], call: ast.Call) -> tup
             continue
         if key.value in HIT_KEYS and _is_hit_form(tree, value, HIT_FUNCS[key.value]):
             continue
+        if key.value == REVIEW_KEY and _is_hit_form(tree, value, REVIEW_FUNC, REVIEW_MODULE):
+            continue
         used = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
         (free if used and used <= clean else bad).append(key.value)
     return free, bad
 
 
-def _is_hit_form(tree: ast.Module, value: ast.expr, func: str) -> bool:
+def _is_hit_form(tree: ast.Module, value: ast.expr, func: str, module: str = HIT_MODULE) -> bool:
     imported = any(
-        isinstance(n, ast.ImportFrom) and n.module == HIT_MODULE and any(a.name == func and a.asname is None for a in n.names)
+        isinstance(n, ast.ImportFrom) and n.module == module and any(a.name == func and a.asname is None for a in n.names)
         for n in ast.walk(tree)
     )  # fmt: skip
 
@@ -464,3 +469,24 @@ def test_d92_screen_hit_ham_cung_ten_khong_import_tu_guard_bi_chan() -> None:
     tree = ast.parse("from app.graph.late_event import start_event\nfrom x import hit_payload\n"
                      'async def f(r, body):\n    await start_event(r, "t", "S", {"screen_hit": hit_payload(body.text)})\n')  # fmt: skip
     assert [b for _, (_, b) in scan(tree).items()] == [["screen_hit"]]
+
+
+# ---- D-104 R2: `review` chỉ nhận lời gọi trực tiếp `verified_payload(...)` của domain ------------------------------------------------
+
+_REVIEW_IMPORT = "from app.domain.risk_review import verified_payload\n"
+
+
+@pytest.mark.parametrize(
+    ("head", "value", "bad"),
+    [
+        (_REVIEW_IMPORT, "verified_payload(row, body.bindings, p.user_id, now)", []),
+        (_REVIEW_IMPORT, "body.bindings", ["review"]),
+        (_REVIEW_IMPORT, "verified_payload(row, body.bindings, p.user_id, now) if ok else body.bindings", ["review"]),
+        ("from x import verified_payload\n", "verified_payload(row, body.bindings, p.user_id, now)", ["review"]),
+        ("from app.domain.risk_review import verified_payload as vp\n", "vp(row, body.bindings, p.user_id, now)", ["review"]),
+    ],
+)
+def test_d104_review_chi_nhan_verified_payload(head: str, value: str, bad: list[str]) -> None:
+    tree = ast.parse(f"from app.graph.late_event import start_event\n{head}\nasync def f(r, row, body, p, now, ok):\n"
+                     f'    await start_event(r, "t", "S", {{"kind": "review_verified", "review": {value}}})\n')  # fmt: skip
+    assert [b for _, (_, b) in scan(tree).items()] == [bad]

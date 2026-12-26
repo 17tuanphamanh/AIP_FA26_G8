@@ -124,7 +124,7 @@ UNIT: list[Mutation] = [
                                 '     "description": "Ngoài giờ hành chính MUTATION M-4b-6"},\n')],
              UT, [f"{HRULE}[P7-ngoai-gio-20h-may-nguoi-khac-E5-x5]", "test_x5_graph_other_persons_device_at_20h_e5_no_approval",
                   "test_hrule_c5_luat_khop_va_suyt_khop[R18-suyt-20h-may-nguoi-khac]",
-                  "test_p5_other_persons_device_after_hours_is_e5_not_hitl"]),
+                  "test_p5_other_persons_device_after_hours_matches_no_rule"]),
     Mutation("M-4b-7 bỏ điều kiện chủ máy ở R17",
              [one(POLICY, _R17, '      {"fact": "action.facts.device_registered", "op": "is_false"}]},\n'
                                 '     "description": "Thiết bị chưa đăng ký MUTATION M-4b-7"},\n')],

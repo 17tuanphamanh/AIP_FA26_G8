@@ -43,6 +43,7 @@ import {
   NOTICES_TEXT,
   OVERRIDE_DONE,
   OVERRIDE_FORBIDDEN,
+  OVERRIDE_OPTIONS,
   OVERRIDE_NOT_FOUND,
   OVERRIDE_NOTE_INVALID,
   overrideBody,
@@ -1470,6 +1471,12 @@ describe("t89: sau 201 — câu xác nhận + quyết định ban đầu (server
     expect(within(done).getByTestId("override-notices").textContent).toBe(NOTICES_TEXT);
     expect(within(done).getByTestId("override-original").textContent).toBe("Quyết định ban đầu của hệ thống: Tự xử lý");
     expect(document.body.textContent).not.toContain("NGUYEN-VAN-NOTICE");
+  });
+
+  it("gốc DENY (luật từ chối, D-104 R3) → 'Từ chối theo chính sách'; hộp chọn vẫn đúng 4 quyết định", async () => {
+    const done = await sendWith(() => json(201, { ...RECORDED, original_decision: "DENY" }));
+    expect(within(done).getByTestId("override-original").textContent).toBe("Quyết định ban đầu của hệ thống: Từ chối theo chính sách");
+    expect(OVERRIDE_OPTIONS.map((o) => o.value)).toStrictEqual(["AUTO", "HITL", "L2", "ANSWER"]);
   });
 
   it.each([

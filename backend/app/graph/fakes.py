@@ -36,11 +36,13 @@ from app.graph.ports import (
     DeadlineStore,
     EscalationStore,
     IdentityReads,
+    RiskReviews,
     SecurityEvents,
     TicketStore,
     ToolCaller,
     ToolResult,
 )
+from app.graph.review_source import EvidenceSource
 from app.guard.output import OutputGuard, default_output_guard
 from app.guard.privacy import TextRedactor, guard_from_settings
 from app.llm import LlmPort
@@ -48,6 +50,7 @@ from app.ml import MlPort
 from app.rag.ports import RagPort
 from app.risk.calibrator import Calibrator
 from app.risk.estimator import DisabledEstimator, RiskEstimator
+from app.risk.review_sampler import ReviewSampler
 from app.settings import (
     DedupConfig,
     EscalationTemplates,
@@ -345,6 +348,14 @@ class NodeDeps:
     # Phase 4 4b P12: hạn duyệt (phút) HIỆU LỰC = `APPROVAL_SLA_MINUTES_DEV` (chỉ dev/test) hoặc `SLA_MINUTES` của policy.json — wiring
     # tính, node không đọc Settings. Mặc định = policy.json.
     approval_sla_minutes: int = field(default_factory=lambda: get_policy().constants.SLA_MINUTES)
+    # D-104 (M5 rework R2): kho hồ sơ chờ L1 xác minh. None = tắt (`ENABLE_RISK_REVIEW=false`) → node `risk_review_wait` không có trong
+    # đồ thị. Hạn xác minh = `Settings.risk_review_hours`, tách khỏi hạn duyệt.
+    risk_reviews: RiskReviews | None = None
+    risk_review_window: timedelta = timedelta(hours=24)
+    # R4b: B12 chỉ đọc hai trường này khi `risk_reviews` có. `risk_sampler` None = không gọi model (cờ tắt / không có mục `b14_review`).
+    # `risk_evidence` None = chưa có nguồn ghi chú L1 và điều khoản → cổng đóng, 0 lần gọi. Runtime LUÔN để None: repo chưa có nguồn đó.
+    risk_sampler: ReviewSampler | None = None
+    risk_evidence: EvidenceSource | None = None
 
 
 def fake_requester(user_id: str, now: datetime) -> RequesterContext:

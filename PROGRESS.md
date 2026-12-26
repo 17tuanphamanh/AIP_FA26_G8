@@ -7252,3 +7252,122 @@ hoặc dùng `make verify`. Muốn chạy LLM thật: tạo lại backend + work
     định `user_reason_factors` (hàm chung `messages.factor_reason_labels`, B20 dùng lại); (2) mô tả lựa chọn đóng ca "L2 đã làm xong…" hiện
     cả ở cấp 3 → "Đã làm xong việc hệ thống định làm". Unit backend 10 799 đạt, integration PG (B15, B20, duyệt, graph, D-99) 70 đạt, FE L2
     127 đạt, `make lint` + typecheck + eslint + check:style sạch.
+
+
+## M5 rework — R1 pure gate/vote — 25/12/2026
+- Nhánh riêng `m5-rework-20261224`, base `c62dc93784b6663426bdf7002ed12a59223267dc`; main giữ nguyên. Không commit/push/deploy.
+- Đã nạp đủ bộ nguồn Docs (284 đoạn), sơ đồ, handoff/phase plan, quyết định chat, R0 raw cho Claude Code Opus 5.6 High (2 lượt kết quả canonical `claude-opus-5-6`, success). Patch được kiểm tra và áp dụng riêng; sửa annotation test theo mypy.
+- 4 file mới: `backend/app/risk/review_models.py`, `review_vote.py`, `backend/tests/unit/test_risk_review_models.py`, `test_risk_review_vote.py`. Chỉ module thuần, **chưa có runtime import, chưa thay hành vi graph**.
+- Gate: 0 lượt nếu rule decided/invalid/policy gap/missing context; chỉ mở 5 lượt khi policy có cả 2 tuyến, AUTO đã loại, quyền chẩn đoán và facts/notes đáng tin, chỉ còn nối quan hệ note. Exhaustive 729 bộ cờ (1 bộ mở); 32 dãy nhãn hợp lệ và 211 dãy có null; trùng, muộn, stale, lỗi, schema strict, quote span, R/S case. 4/5 hoặc 5/5 chỉ suggestion và REVIEW_REQUIRED. Gate không tự hiểu nghĩa note; các flags/adapter provisional.
+- Kiểm chứng: baseline unit exit 0 (10.776 pass marks + 4 skip); R1 focused 172 passed; full backend unit regression **10.948 passed, 4 skipped, 15 warnings, 176.24s, exit 0**; Ruff/mypy 4 file mới pass; import-linter 10 kept, 0 broken (281 files, 1.204 dependencies). Chưa chạy integration/e2e vì chưa gắn runtime, chưa xác nhận Docker/Colima; không probe API thật.
+- Trạng thái: R1 code thuần đã xanh; **R0/R1 gate hợp đồng chưa đóng**. Cần nhóm chốt D01 technical L2 policy + priority/migration; D02 L1 review wait (đề xuất giữ S_ASSESSING, thêm node/interrupt), D03 nguồn note/permission/version/facts; D04 review record/RBAC/assignee/SLA; D05 phân deny/E5 và technical L2 completion; D06 retry một tầng/20s mỗi lượt/50s toàn M5; D07 schema/ref/span provisional; D08 legacy LLM AUTO removal/checkpoint compat; không tự thêm state/exit/table hoặc đổi [Chốt]. Đã xin anh Tuấn Anh xác nhận triển khai các contract changes trên nhánh riêng trước khi mở R2/R3. Không đưa B14 vào luồng thật trước khi L1 wait có nơi nhận.
+- Log và patch lưu trong thư mục chuẩn bị M5 trên Mac; không đưa vào repo. Chưa được phép merge main.
+
+### 25/12 sáng — M5 rework R2: checkpoint thử nghiệm trên nhánh riêng
+- Anh Tuấn Anh đã duyệt triển khai ba thay đổi hợp đồng 01:00, chỉ để nhóm review. Duy trì 14 trạng thái; risk_review_wait ở S_ASSESSING; migration 0019 risk_reviews, quyền risk:review riêng, xác minh không phải duyệt, không cho tự xác minh; lưu hồ sơ/phiên bản/băm, claim/verify CAS, exact replay, quá hạn, kiểm khôi phục/parent-child. R2 dùng đường B12 giả, cờ tắt mặc định, chưa nối B12 thật hoặc B14 thật.
+- R2a Claude Code Opus 5.6 High: 267 focused unit đạt. R2b cùng model: 26 ca test PostgreSQL mới; 31 test (26 + 5 migration) đạt; 114 regression PG đạt. Full unit: 11.050 passed, 4 skipped, 15 warnings, exit 0. Ruff toàn backend sạch; mypy 305 file sạch; import-linter 10 kept, 0 broken, 285 files/1238 deps, git diff --check sạch. Chạy testcontainers trên Colima riêng, không DB/API thật. Không claim toàn bộ integration/e2e đã chạy; test HTTP risk-review trên PG và downgrade guard chưa được bao phủ riêng, đưa vào R5/R6. R3 chưa triển khai; chưa merge/commit/push/deploy.
+- Dừng tại checkpoint R2 theo yêu cầu anh 08:59, chờ anh mở máy lại để bắt đầu R3. Log/backup trong thư mục chuẩn bị M5.
+
+### 25/12 — M5 rework R3A: lõi an toàn — ĐÃ VIẾT, CHƯA CHẠY
+- **Chưa chạy gì:** phiên viết code không có shell, nên unit, PG, migration 0020, ruff, mypy, import-linter đều chưa chạy. Cổng R3A chưa xanh; số 11.050 unit ở trên là của R2.
+- Nội dung, bảng trước/sau, mục chờ nhóm chốt, phần tạm và phần để lại: `docs/spec/build/M5-rework-R0-20261225.md` mục 5.
+- Tóm tắt: thứ tự luật `deny > approval_required > technical_l2 > allow`; `deny` kết thúc `S_REJECTED`; `technical_l2` là E5 riêng, đóng `completed` được; LLM không còn ra AUTO ở strategy, B12, B17 (kể cả checkpoint cũ); estimator lỗi sang L1.
+- Migration 0020 chỉ nới 4 CHECK; downgrade dừng nếu đã có dòng dùng giá trị mới. Không bảng, trạng thái, mã thoát mới; có một `close_reason` mới (`rejected_by_policy`) chờ nhóm chốt tên.
+- Test cũ sửa theo hợp đồng mới có ghi "sửa có chủ ý"; test mới: `test_r3a_rule_precedence.py`, `integration/test_migration_0020.py`, thêm ca ở `test_risk_strategy.py`, `test_b17_llm_auto.py`, `test_escalation_close.py`. Hai test T20b (`test_t20b_parent`, `test_t20b_q5_q6`) đổi câu kịch bản vì ca cũ nay chờ L1 thay vì E5 ngay.
+- Việc kế: chạy test, sửa đỏ nếu có, rồi mới mở R3B. Không commit/push/deploy.
+
+## M5 R3 verified checkpoint (2026-12-25)
+- R3A/R3B backend rule-first/deny and technical L2 separation, runtime strategy safety, history/API/frontend compatibility: 11,180 unit pass; 97 isolated PG pass; 1,387 frontend tests pass; lint/types/import checks pass. Schema generated using no_runtime fake app and byte-verified. Intermediate branch still fail-closed on no rule pending R4 L1 verification. No commit/push/merge/deploy.
+
+### 25/12 — M5 rework R4a: gọi 5 mẫu — ĐÃ VIẾT, CHƯA CHẠY
+- **Chưa chạy gì:** phiên viết code không có shell, nên unit, ruff, mypy, import-linter đều chưa chạy. Cổng R4a chưa xanh.
+- Mới: `backend/app/risk/review_sampler.py`, `config/prompts/review/b14_review_sample.yaml`, `backend/tests/unit/test_risk_review_sampler.py`. Thêm vào gateway: `LLMClient.sample_once`, `LLMSampleError`, `SampleLlmPort`, mục `b14_review` của `config/llm.yaml`, `top_p` tuỳ chọn.
+- Test cũ sửa có chủ ý: `test_risk_review_vote.py` (danh sách file dùng module rà soát), `test_turn_budget.py` (thêm điểm gọi `_sample`).
+- Chi tiết, mục chờ nhóm chốt (R4-a…R4-d), việc để lại cho R4b: `docs/spec/build/M5-rework-R0-20261225.md` mục 6.
+- Chưa nối B12, chưa gọi model thật, chất lượng prompt chưa đo. Không commit/push/deploy.
+
+- 2026-12-25 R4A: B14 isolated K5 sampler + gateway, 1,350 targeted unit tests passed, static green, no provider calls. R4B to connect actual B12 to L1 review.
+
+### 25/12 — M5 rework R4b: nối B12 thật với hồ sơ chờ L1 — ĐÃ VIẾT, CHƯA CHẠY
+- **Chưa chạy gì:** phiên viết code không có shell, nên unit, PG, ruff, mypy, import-linter đều chưa chạy. Cổng R4b chưa xanh.
+- Mới: `backend/app/graph/review_source.py`, `backend/tests/unit/test_b12_review.py`; thêm một ca B12 thật vào `integration/test_risk_review_pg.py`. Sửa: `b12_assess.py`, `graph/fakes.py` (`NodeDeps`), `graph/wiring.py`, `domain/ticket_state.py` (`risk_review_version`), `tests/fakes/graph.py`.
+- Test cũ sửa có chủ ý: `test_risk_review_vote.py` (danh sách file dùng module rà soát thêm `graph/`).
+- Bảng hành vi, mục chờ nhóm chốt: `docs/spec/build/M5-rework-R0-20261225.md` mục 7.
+- **Cổng do người chạy, TRƯỚC bản vá dưới đây (25/12):** 886 unit trọng tâm và 45 PG đạt, mypy 308 file, import-linter 10; Ruff đỏ một lỗi TRY004 ở `review_source.py`.
+- **Bản vá sau rà soát độc lập — CHƯA CHẠY LẠI** (phiên không có shell): guard tắt ném `TypeError`; soát thêm `permission_level` trước khi gửi model; `target` / `requested_for` phải che hoặc guard tắt → không lưu hồ sơ, dừng E5, audit ghi `blocked`. Test đổi có chủ ý: ca guard tắt trước đây mở hồ sơ `INVALID_DATA`, nay không mở. Lệch đích của `POLICY_GAP` và việc guard che nhầm thư mục dài ghi ở mục 7 "Để lại cho R5".
+- **Câu hỏi mở (chặn việc bật ngoài dev/test):** (1) nguồn thật của ghi chú L1, điều khoản và cờ xác nhận trước khi mở hồ sơ — hiện không có nên ca thật luôn 0 lần gọi model; (2) kết quả xác minh đi vào luật thế nào; (3) ai nhận `POLICY_GAP`, hạn và cách đóng.
+- Không commit/push/deploy.
+
+- 2026-12-25 R4B: conditional real B12 to R2 L1 review, 895 targeted tests + 45 isolated PG, lint/types/imports green. Real evidence source and POLICY_GAP owner lane remain to complete in R5; no deploy.
+
+### 25/12/2026 — M5 rework R5–R6 · đề xuất nhánh riêng, chờ nhóm duyệt
+
+- R5A fixture P1/P2, R5B UI L1 và hàng chờ thủ công, R5C kiểm tra hồi quy và mutation. R6 bổ sung kiểm tra graph bật/tắt review. Thiếu luật sau xác minh khi bật review vẫn chờ thủ công.
+- Unit 11.329 đạt, 4 thiếu tokenizer chạy riêng đạt cả 4 với tokenizer cục bộ, 2 cảnh báo. PG và E2E cô lập 90 đạt. Vitest 1.393 đạt, kiểm tra tĩnh, build và schema đạt. Chromium chạy với auth giả. [Demo, C01–C20 và giới hạn](docs/spec/build/M5-R6-demo-20261225.md).
+- Nguồn, model thật, quy trình chủ quy định, đo người dùng và triển khai còn mở. Chưa commit, push, merge hay deploy.
+
+### 26/12/2026 — Audit fixes phase 1 · B-01, A-03, A-09 · cổng trọng tâm xanh
+
+- B-01: UI xác minh M5 hiện đúng 4/5 hoặc 5/5 sau 1 lượt gọi bù; lý do PENDING_CONFIRMATION, đủ 5 phiếu hợp lệ và route khớp; gợi ý chỉ tham khảo, không phê duyệt.
+- A-03: expand yêu cầu anchor đúng mã, tài liệu, version, seq, nội dung và token dương; thiếu/lệch/rỗng (kể cả còn neighbor) → E2. B10 loại evidence rỗng, không gọi sinh đáp khi hết căn cứ; đáp trắng dù trích đúng → E3/E8 theo lượt. Không đổi ngưỡng retrieval.
+- A-09: close/raise escalation kiểm chủ ca ngay trong UPDATE; actor thua race nhận 409 already_claimed, không đổi row ca/audit nghiệp vụ. Test Postgres có khóa dòng đồng thời, fake/API đồng bộ.
+- Kiểm chứng độc lập: Claude Opus 5.6 High viết test + sửa 12 file. Codex chạy 386 backend unit trọng tâm (2 cảnh báo asyncio cũ), 53 integration PG/Qdrant trên socket aitha-m5-test, 27 Vitest UI; Ruff, mypy app 308 + 4 file test, TypeScript, ESLint và import-linter 10/10, git diff --check đều xanh. So manifest R6: 167/173 file giữ nguyên, 6 file sửa đúng scope + 6 file tracked trước đó sạch, không mất file.
+- Chưa đánh giá độ đúng/ổn định output LLM thật; chưa chạy full regression sau patch. Vẫn chờ nhóm chốt nguồn evidence M5 và manual parent-child/SLA; các vấn đề durable events, recovery, B17 freshness và tối ưu output tiếp tục phase riêng sau review. Không thay trạng thái, schema hoặc policy; không commit/push/merge/deploy và không gọi API thật.
+
+### 26/12/2026 — Audit fixes phase 2 · tính nhất quán output (code) · cổng trọng tâm xanh
+
+- Tái hiện bằng ScriptedLLM trước khi sửa: B11 phát nguyên chuỗi khoảng trắng / dấu câu và chờ phản hồi; B10 vòng hỏi tiếp phát bước hứa chuyển kỹ thuật viên nhưng vẫn S_CONFIRMING. Sau sửa: B11 dùng fallback theo slot thiếu đầu tiên, kiểm output guard, giữ nội dung hợp lệ và số lượt hỏi; B10 kiểm cả câu dẫn và tối đa 3 bước thực gửi (không kiểm footer, nguồn hay bước bị cắt), hứa chuyển -> E8 thực sự.
+- Codex tái hiện thêm hai case đổi giao thức SSTP/IKEv2 rồi khuyên liên hệ IT bị E8 sai; loại đúng hai giao thức đã có trong KB khỏi mẫu nhận lời hứa, giữ test lời hứa chuyển ca thật ngay sau lời đổi giao thức; không làm bộ phân loại mới. Hạn chế: mẫu regex vẫn không thể hiểu hết ngữ nghĩa tự do.
+- Test mới backend/tests/unit/test_on_dinh_dau_ra_2612.py: 67 ca ScriptedLLM/fakes, lặp lại B03/B10/B11/M5, thay cách viết/c thứ tự phiếu và output sai/hỏng; guard/citation, giới hạn lượt, idempotency, M5 4/5 chỉ gợi ý và 3/2 không quyết định, không AUTO từ phiếu. Lượt gate liên quan 1.508 đạt/9.921 deselected (không cộng lại 67 ca), sau sửa 2 lỗi tĩnh test rerun 67/67. Ruff toàn backend, mypy app 308 file + test mới, Import Linter 10/10, git diff --check xanh. Claude fresh phiên Opus 5.6 High, Codex review và kiểm thử lại. Chỉ 4 file ngoài log (slot_text, b11_slots, b10_route, test mới).
+- Chưa chốt/không sửa: D-78 không lặp bước là yêu cầu prompt, code chưa có quy tắc xác định trùng ngữ nghĩa; previous_answer chỉ chứa trả lời gần nhất, không toàn lịch sử. B10 chưa sử dụng confidence của need type, spec không chốt ngưỡng. B03 có ngưỡng đã chốt, dao động điểm 0,59/0,60 có thể đổi tuyến; không tự thay policy hoặc ngưỡng. Các hợp đồng nguồn evidence M5, chờ manual, SLA và durable event chờ nhóm thống nhất.
+- Kế hoạch đánh giá thật sau khi được duyệt (chưa thực hiện): xin ít nhất 2–3 câu lỗi nguyên văn và expected outcome đã thống nhất, role, snapshot dữ kiện/KB, config/model/prompt version và mock đích cô lập như nhau. Chạy mỗi câu lặp nhiều lần trên ticket/session mới, cache model/app tắt, cùng role và fixture, không ghi đích thật; log có che dữ liệu từng node B03/B10/B11/B14: intent/slots, need type, evidence IDs/score/citations, câu hỏi hoặc answer, phiếu/vote, route, E-code, số lần retry, latency/tokens. Đối chiếu expected route, quyền, trích dẫn đúng căn cứ và nội dung trả lời, đo tỷ lệ nhất quán và sai theo từng node, không giả định temperature=0 đủ đảm bảo. Corpus eval/scenarios 106 ca chưa có expected_route, the100 (100 nhãn) dùng policy cũ; giữ nguyên bộ khóa/nhãn/scorer, thêm fixture đánh giá riêng chỉ sau nhóm duyệt. Không gọi API thật, chưa kết luận chất lượng model, không commit/push/merge/deploy.
+
+### 26/12/2026 — Audit fixes phase 4 · B-05 và B-07 có test đỏ → xanh
+
+- B-05: `llm_layer_disabled` có thể là ca không khớp luật, 0 lượt model. Nhãn bàn giao/FE và tên sự kiện nay trung tính “Chưa đánh giá được rủi ro”, hướng L2 kiểm quy định, dữ kiện, khả năng sử dụng AI trước đánh giá thủ công. Không thay mã nội bộ, route/state, lời nhắn nhân viên, ghi chú lịch sử; cảnh báo deny vẫn giữ, chỉ technical_l2 thực sự được completed; llm_unavailable vẫn có nhãn thật “Lớp AI không phản hồi”.
+- B-07: ML queue giới hạn **chỉ thời gian lấy semaphore** theo X-Client-Timeout hiện có; hết hạn trả 503 abandoned ngay, không gọi model, gate vẫn thuộc model đang thực thi. Không cancel thread đang chạy/nhả gate của request khác; nhả sau khi inference hoàn thành như trước. Giữ fallback thiếu/sai header, tách embed/rerank, không đổi classify. Test giữ q1, q2/q3 503 trước nhả gate, q4 sau nhả chạy được.
+- Red trước sửa: 3 test backend handoff/label, 3 FE label, 1 ML timeout fail đúng nguyên nhân; green sau sửa: 258 backend liên quan, 38 FE liên quan, 163 ML non-real (6 real deselected), Ruff, mypy backend 308/test 1/ML app 16, TypeScript/ESLint, import-linter 10/10, diff check đạt. Không gọi API thật, không chạy model thật.
+- Hồi quy toàn phần do root chạy sau phase 1–2 trước phase 4: backend unit 11.429, integration/E2E 829 trên PG/Qdrant/mock cô lập, FE 1.414/59 file pass, stderr ECONNREFUSED localhost:3000 có sẵn. Các lượt targeted phase4 trùng tập, không cộng thành số test độc lập.
+- Phase3 phương án [chưa chốt] ở docs/spec/build/M5-runtime-evidence-proposal-20261226.md, đã qua phản biện Claude Opus High và chỉnh theo P1/D-17, B17 freshness, source binding và durable event. Chưa có thống nhất nhóm nên không triển khai hợp đồng mới. Không main/commit/push/merge/deploy.
+
+### 26/12/2026 — R-A + B1 · cổng nghiệm thu Astra xanh
+
+- R-A: test_diem_lech_dau_tien_2612.py dùng GraphHarness/ScriptedLLM checkpoint + audit cuối ở lượt đầu đến điểm dừng; so projection B03/B06/B08/B09/B10/B11/B12/B14 (intent/slot/fact hash, căn cứ/score/citation, need, route/gate/phiếu, node tiếp). Chẩn đoán node đầu tiên có trường khác, không lưu câu yêu cầu/ghi chú/chữ model. None chỉ là không thấy trường đo khác, KHÔNG chấm đúng nghĩa văn bản hoặc trace đa lượt/đa ý. Chưa có ca phản hồi nhóm thật, chưa đánh giá API thật.
+- B1: tái hiện đỏ note device_registered trùng action fact → 5 lần gọi, gợi ý APPROVAL nhưng hồ sơ bị rút mất F1/F2/F3, 0 write. Dùng strict cùng một snapshot ReviewCase/Dossier/GateContext, kiểm kiểu/ID/giới hạn và privacy trước model; nguồn có nhưng hỏng → 0 gọi, manual unknown/no-case, không rút gọn hồ sơ. Giữ hành vi nguồn None ban đầu. Nguồn đổi/hỏng sau gọi → không gợi ý, số attempts thực giữ audit.
+- Astra phát hiện phiên bản rút gọn va chạm (fault injection): cùng wire version khác full digest vẫn nhận 5 phiếu. Claude Opus 5.6 High phiên mới sửa private seal SHA256 nội dung+policy trước gộp/lưu, Codex tích hợp correction STALE (valid changed → phiên bản khác, retry đúng một lần; None chỉ nguồn không đọc được). Khi seal khác nhưng wire trùng, tín hiệu nội bộ không khớp chỉ dùng reducer, không gửi model hay lưu. Test collision + đổi giữa/sau lô, 6/11 sends, 2 lô stale, policy đổi, canonical reorder; không đổi schema/vote model/routing.
+- Hai phiên Claude JSON xác nhận claude-opus-5-6; Codex sửa tích hợp nhỏ và chạy gate. 338 test lượt đầu, 11 đỏ sau patch seal (do INVALID_DATA thay STALE) đã sửa; cuối 351 targeted đạt, 1.267 unit liên quan đạt (10.219 deselected, có trùng 351), 86 PG/E2E test riêng đạt, Ruff, mypy 308+2 file, 10/10 import-linter, diff check xanh. Astra độc lập PASS 457 + 13 ca adversarial sau cùng. Manifest trước log: 185 file dirty -> 186, chỉ review_source.py + test_b12_review.py thay đổi và 1 test mới, không file mất.
+- B2/R-D vẫn chờ nhóm: nếu rule đổi sau gọi, B12 hiện còn có thể bỏ audit/standing và AUTO sau L1; không tự sửa quyền, B17 preflight, manual no-source lifecycle; nguồn runtime vẫn None, flag mặc định tắt. Không commit/push/main/merge/deploy, không live LLM/API.
+
+### 26/12/2026 — B3 + R-C · cổng Astra và full regression xanh
+
+- Fresh Claude Opus 5.6 High (JSON canonicalModel claude-opus-5-6) sửa câu gợi ý L1: số phiếu cùng tuyến, quan hệ chứng cứ/tài nguyên chưa xác minh. Giữ nguyên semantics/vote/K/T/policy/role, no-advice/split/retry/expired; không đổi backend. Codex sửa format import test và chạy gate.
+- Demo mock mới: 23 test, mỗi ca 5 harness mới (115 lượt, t1 riêng mỗi instance); gold fixture chấm route và link riêng, no-write trước approval, đối chứng allow/deny tiêm rule, no-source/split/error/sai fact/sai quote/stale/va chạm version/self-review. Chỉ test biến thể scripted, không claim chất lượng model thật hoặc 115 người/ticket thật.
+- 452 unit M5 liên quan + 27 FE đạt, demo 23/23, typecheck/ESLint/style/Ruff/mypy test2/diff check xanh; Codex Chromium 390px local mock, Astra độc lập 506 backend + 27 FE + Chromium 390/1440 đều đạt.
+- **Full regression cuối**: backend unit 11.498 đạt (2 cảnh báo asyncio cũ), integration/E2E 829 đạt (PG/Qdrant/IT mock socket riêng, không container còn chạy), frontend 1.414/59 file đạt (ECONNREFUSED localhost:3000 cũ). Tổng ba bộ 13.741 đạt, không bỏ qua; không cộng các targeted/Astra lặp.
+- Báo cáo bàn giao AITHA_M5_Bao_cao_nghiem_thu_20261226.md trong thư mục chuẩn bị và Library. 5 file phase này thay đổi đúng scope; baseline 186 dirty -> 186, không tệp mất. Không main/commit/push/deploy/API thật. B2/R-D, nguồn runtime, manual/SLA/schema, quyền reviewer/B17 freshness và durable event còn chờ nhóm chốt; R-A projection không chấm semantic.
+
+### 26/12/2026 — Bộ demo bảo vệ M5 · nghiệm thu độc lập xanh
+
+- Claude Opus 5.6 High phiên mới (canonicalModel claude-opus-5-6) chuẩn bị script scripts/m5_defense_demo.sh (list/unit/e2e/all), hướng dẫn docs/spec/build/M5-defense-demo-20261226.md và 2 ca test R91 trong test_m5_demo.py; không sửa runtime/schema/policy.
+- Luật thật R20 AUTO 1 ghi, R19 chờ duyệt 0 ghi rồi i1 qua B15/B16/B17 đúng 1 ghi và 8 điểm audit; R21/R12 deny, h11 0 lượt B14/0 phiếu/0 ghi và chờ thủ công. E2E dùng API, graph, PG/Qdrant/IT mock trên socket test riêng. P1/P2 R91/R92 và phiếu là fixture, chỉ đến bước kế tiếp B15/B20; 2 ca mới tạo phiếu đã duyệt trong kho giả (không qua B15/B16) và B17 thật chặn E5 approval_without_rule/0 ghi.
+- bash scripts/m5_defense_demo.sh all: 29 unit + 4 E2E = 33/33 đạt (4,33s/7,83s); Astra 6.2 Ultra độc lập cùng 29+4 đạt; Ruff, mypy test, bash -n, diff check xanh. Không cộng lượt lặp vào 13.741 hồi quy trước, chỉ 2 test mới. Không gọi model thật, không suy ra độ đúng model, không main/commit/push/deploy. B2/R-D và nguồn runtime vẫn chờ nhóm; chưa có case feedback thật.
+
+### 26/12/2026 — B2 · kiểm tra lại fact trước B17 sau L1 · nghiệm thu xanh
+
+- Tuấn Anh đồng ý hẹp lúc 15:12 trên nhánh riêng: post-review B17 đọc lại fact policy tham chiếu + cert_status, không đổi theo luật, đổi/thiếu/không đọc được E5/E2 có sẵn. Presence 1 trong 2 marker kiểm chứng LangGraph; ID None/version-only/sai kiểu chặn nếu checkpoint lỗi tới B17. Không reauth L1/row/provenance, không đổi route/authority/schema hay đụng B12.
+- Astra tái hiện sai đích LAP-9999 vs Action LAP-0342 → 1 ghi mock. Codex thêm identity bằng build_action chuẩn B11, facts rỗng, type/target/requested_for/typed params; mismatch E5 trước đọc, 0 ghi. Guard chỉ sau review; AUTO/approval-only giữ hành vi cũ. Kiểm account, software, folder, beneficiary, duration. Opus 5.6 High fresh viết chính; Codex tích hợp, Astra độc lập.
+- Red baseline trong process riêng 16, không revert; cuối 38 test mới, 324 focal pass, Astra 360+12 PASS. Ruff/mypy 308+1/import-linter 10/10/diff xanh.
+- Full backend cuối 11.538 unit (165,29s, 2 cảnh báo asyncio cũ) +829 isolated integration/E2E (136,37s), không skip, container sạch. Frontend 1.414 pass lần trước, không thay/retest B2. Tổng ba bộ 13.781, không cộng lượt focal/Astra/33 demo trùng. 11.538 = 11.498 trước +2 demo +38 B2.
+- Chỉ B17, test_b17_post_review.py và nhật ký; báo cáo AITHA_M5_Bao_cao_B2_kiem_tra_truoc_thuc_thi.md. Không main/commit/push/merge/deploy/API thật. R-D nguồn/provenance/row authority, manual/SLA/durable event, ca lỗi thực tế/chấm semantic chờ nhóm; không suy ra độ chính xác model.
+
+### 26/12/2026 — UX ghi chú người duyệt trong hội thoại · nghiệm thu xanh
+
+- Feedback từ ảnh người dùng: tách ghi chú người duyệt khỏi câu từ chối/lý do. Claude Opus 5.6 High fresh (metadata claude-opus-5-6) sửa chỉ frontend: messages.ts, RejectionText.tsx/test mới, Conversation.tsx và DigestMessage.tsx. Tin kind=rejection dùng mẫu cố định B16, chỉ tách dấu phân cách chính xác đầu tiên khi phần đầu khớp cấu trúc; loại tin khác/ghi chú trắng/mẫu lệch hiện nguyên như cũ. Khối note nền xám nhẹ, viền trái xanh 3px, nhãn riêng; React text thuần, giữ dấu phân cách bên trong note, wrap dài. Không có field note duyệt thành công ở chat nhân viên hiện tại, không tự tạo; khi đang streaming vẫn hiện text thường, note box khi bản tin cuối tới.
+- 138/138 FE trọng tâm (20 test mới), 85/85 backend deterministic text/approval/notification; typecheck, lint, style, dist, diff/cached xanh. Full FE 1.434/1.434 (60 file, 28,79s, ECONNREFUSED localhost:3000 cũ; không skip). Backend không đổi; kết quả full trước 11.538 unit + 829 integration/E2E vẫn là lần trước. Astra độc lập 28 FE và Chromium 390/1440 PASS.
+- Chromium chạy dist thật tại route /chat/:id với auth/API response chặn và mock tình huống người dùng; 390×844/1440×900 không tràn ngang, note 600+ ký tự có HTML/Markdown chỉ là text, không phần tử HTML/link. Lượt đầu mock thiếu ticket:read:own → 403, sửa đúng quyền fixture (không đổi quyền ứng dụng). Hai ảnh AITHA_Ghi_chu_nguoi_duyet_dien_thoai.png / desktop.png đã lưu Library, script rejection-note-browser.mjs trong thư mục chuẩn bị. Không sửa backend/API/policy/schema/không main/commit/push/deploy, không API thật.
+
+### 26/12/2026 — tinh chỉnh thiết kế note theo feedback người dùng · nghiệm thu xanh
+
+- Người dùng chưa thích khối rộng nền xám/viền trái dày. Phiên Claude Opus 5.6 High mới rất hẹp sửa duy nhất RejectionText.tsx: note tự co theo nội dung (mobile 213px, desktop 203px với “out src”), nền xanh tint nhẹ, viền trung tính 1px, radius nhỏ, nhãn xanh và icon hội thoại nhẹ. Giữ nguyên parser/kind, fallback, vai trò, label, text thuần và wrap; không sửa nghiệp vụ/API.
+- 100/100 FE trọng tâm, typecheck/lint/style/dist, diff/cached xanh. Chromium dist thật route /chat/:id với auth/API mock 390×844 và 1440×900, note dài 600+ ký tự không tràn, HTML/Markdown hiện literal; đã nhìn ảnh trực tiếp. Astra độc lập 28 test và hai screenshot PASS. Không chạy lại full FE vì chỉ style, 1.434/1.434 là lần trước.
+- Hai ảnh bản thiết kế mới lưu trong thư mục chuẩn bị và Library; script kiểm lại rejection-note-browser-refined.mjs, giữ nguyên ảnh cũ. Không main/commit/push/deploy, không API thật.

@@ -5,13 +5,16 @@
    `exec_interrupted` + `escalation_note` "có thể đã gửi lệnh ghi", 0 lời gọi ghi. Chạy lại B17 sau khi đã ghi mà điều kiện đổi
    (hết giờ, người bị khoá…) thì kiểm lại sẽ ra E5 — L2 đọc E5 là "chưa làm" và có thể làm tay lần 2; E7 bảo L2 kiểm hệ thống
    đích trước. Mỗi ticket tới B17 tối đa một lần (không nhánh nào quay lại B17), nên chặn theo ticket không chặn nhầm.
-1. **Kiểm lại luật** với policy + Clock HIỆN HÀNH (P8): `deny` → E5 `recheck_failed`. Ticket đi qua duyệt (`approval_id` hoặc
+1. **Kiểm lại luật** với policy + Clock HIỆN HÀNH (P8): `deny` hoặc `technical_l2` (D-104 R3A) → E5 `recheck_failed`, kể cả đã duyệt.
+   Ticket đi qua duyệt (`approval_id` hoặc
    `approval_result` có) → "đã duyệt" = `approval_result == "approved"` **và** bảng `approvals` `approved` (`get_status`) — lệch
-   → E5 `recheck_failed`, BẤT KỂ luật hiện hành (M-3h-7, M-3h-12). `approval_required` hoặc không luật nào khớp mà không "đã
-   duyệt" → E5 `recheck_failed`. **Phase 6 6C P6 (D-42):** ngoại lệ DUY NHẤT — không qua duyệt, luật hiện hành không khớp, và
-   `risk` là AUTO do LLM (`decided_by="llm"`, `route="AUTO"`, có `calibrated_prob` — Q-6C-10) với `action_plan_hash` B12 đặt bằng hash
-   hành động hiện tại → đi
-   tiếp (kiểm người vẫn chạy), điểm log 7 `action_plan_hash_matched` True. `full_auto` (`risk` None) không có ngoại lệ.
+   → E5 `recheck_failed`, BẤT KỂ luật hiện hành (M-3h-7, M-3h-12). **R3B:** đã duyệt mà KHÔNG luật hiện hành nào khớp → E5 `recheck_failed`
+   (`recheck="approval_without_rule"`), 0 lời gọi ghi: phiếu mở từ model cũ hoặc luật đã bị gỡ trong lúc chờ không đủ căn cứ thực thi —
+   chỉ luật `approval_required`/`allow` hiện hành mới đứng sau phiếu được. KHÔNG qua duyệt → chỉ luật hiện hành `allow` được đi tiếp; còn lại
+   → E5 `recheck_failed`. **D-104 D05 (R3A) gỡ ngoại lệ D-42:** `risk` AUTO do LLM trong checkpoint CŨ không còn là căn cứ thực thi, dù
+   `action_plan_hash` khớp và có `calibrated_prob`; dòng audit mang `legacy_llm_auto=true` + ghi chú cho người nhận. Trạng thái đang là
+   `S_EXECUTING` nên không quay lại B12 hay sang chờ duyệt được (bảng 2.1) → dùng E5 có sẵn, L1/L2 đều nhận được ở hàng đợi; đường về
+   L1 xác minh làm ở R4. Luật hiện hành `allow` thì chạy vì LUẬT cho phép, không vì điểm của LLM.
 2. **Hash:** đi qua duyệt thì `action_plan_hash` phải có và bằng `hash_action(intended_action)` — thiếu/lệch → E5
    `action_plan_changed_since_approval` (cấm 3). **Phase 4 4d P7 (Việc treo 29):** lớp thứ hai — `hash_action(intended_action)` còn phải
    bằng `approvals.action_plan_hash` của PHIẾU (cái người duyệt đã xem, 4c P6); lệch → cùng E5, `detail.hash_source="approval"`, 0 lời
@@ -31,10 +34,13 @@
 0b. **N2 (soát 12/11):** ticket KHÁC của cùng người gửi, cùng intent, còn escalation E7 MỞ mà lệnh ghi CÓ THỂ đã tới đích
    (`deps.escalations.open_write_doubt`, 7 ngày) → E5 `recheck_failed` (`recheck="prior_write_unconfirmed"`), 0 lời gọi ghi. Trước:
    E7 "có thể đã áp dụng" rồi người dùng xin lại → ghi lần 2 (2 SMS, mật khẩu tạm lần 1 mất hiệu lực; chứng chỉ mới lần 1 bị thu hồi).
-3c. **N1 (soát 12/11), chỉ ca đi qua duyệt:** đọc lại các fact `action.facts.*` mà luật tham chiếu (+ `cert_status`) bằng ĐÚNG lời gọi + hàm suy luận của
+3c. **N1 (soát 12/11), ca đi qua duyệt HOẶC đã chờ L1 xác minh (`waited_for_review`, B2 26/12):** đọc lại
+   các fact `action.facts.*` mà luật tham chiếu (+ `cert_status`) bằng ĐÚNG lời gọi + hàm suy luận của
    B11 (`caller_step="B17_RECHECK"`) — khác bản chụp → E5 `recheck_failed` (`recheck="facts_changed"`, `fields`), 0 lời gọi ghi. Trước:
    an ninh khoá lại tài khoản (`lock_reason` → admin) hoặc thu hồi chứng chỉ trong lúc chờ duyệt → B17 vẫn mở khoá / gia hạn (đặc
    tả B17 §0.3 hứa bắt "thiết bị bị thu hồi"). Lỗi tool → E2 `tool_system_error`; hết hạn lượt → E2 `turn_budget_exceeded`.
+   Riêng ca đã chờ L1: không có lời gọi đọc lại, hoặc đọc lại không ra fact nào luật dùng → E5 `recheck_failed`
+   (`recheck="facts_unverified"`), kể cả khi luật khớp chỉ xét `ctx`. Đọc lại KHÔNG xác nhận lại hồ sơ hay nguồn bằng chứng của L1.
 4–5. `deps.executor.execute(ticket_id, turn_id, action)` (P7: `PlanExecutor` chỉ ở API; worker `RefusingExecutor`):
    `ExecutionInterrupted` → E7 `exec_interrupted` (`begun` có từ trước: 0 lời gọi ghi; lỗi SAU `begin` của lần này — chốt FAIL
    mục 7: audit `cause` = tên lớp lỗi, `write_calls` = cận trên); `TurnBudgetExceeded` (P4 — trước khi gửi) → E2
@@ -61,7 +67,7 @@ from pydantic import ValidationError
 from app.core.errors import DomainError
 from app.core.hashing import hash_action
 from app.core.turn_budget import TurnBudgetExceeded
-from app.domain.action import SOFTWARE_NAME, Action
+from app.domain.action import SOFTWARE_NAME, Action, build_action
 from app.domain.approval import invalid_reason
 from app.domain.context import RequesterContext
 from app.domain.exit_codes import ExitCode
@@ -85,7 +91,7 @@ from app.graph.goto import goto
 from app.graph.tracing import NodeFn
 from app.risk.context import build_ctx
 from app.risk.policy_engine import evaluate
-from app.settings import get_policy
+from app.settings import get_action_metadata, get_policy
 from app.tools.diagnosis import DIAGNOSERS, vpn
 from app.tools.specs import RECHECK_STEP
 
@@ -98,6 +104,14 @@ WRITE_DOUBT_WINDOW = timedelta(days=7)
 PRIOR_DOUBT_NOTE = (
     "Chưa thực thi: ticket {prior} của cùng người gửi (cùng loại yêu cầu) còn chờ kỹ thuật viên kiểm vì lệnh ghi có thể đã tới hệ "
     "thống đích. Kiểm và đóng ticket đó trước, rồi mới làm việc này — tránh làm hai lần (đặt lại mật khẩu, gia hạn chứng chỉ…)."
+)
+LEGACY_LLM_AUTO_NOTE = (
+    "Chưa thực thi: quyết định tự chạy trước đây do AI đưa ra, không có luật nào cho phép. Xem lại dữ kiện của yêu cầu; nếu vẫn cần làm thì "
+    "mở ticket mới để đi lại từ đầu."
+)
+APPROVAL_WITHOUT_RULE_NOTE = (
+    "Chưa thực thi: yêu cầu đã được duyệt nhưng hiện không có luật nào cho phép hay yêu cầu duyệt hành động này. Xem lại dữ kiện của yêu cầu trước "
+    "khi làm tay."
 )
 _MISSING = object()
 
@@ -135,18 +149,20 @@ def steps_note(action: Action, steps: tuple[str, ...]) -> str:
     return note
 
 
-def llm_auto(state: Any, action: Action) -> bool:
-    """6C P6 (D-42): AUTO do LLM ở B12 — `risk.decided_by == "llm"` ∧ `risk.route == "AUTO"` ∧ `action_plan_hash` (B12 đặt) bằng
-    `hash_action` của hành động ĐANG chạy. `risk` None/vắng (`full_auto`, state cũ) → False; `risk` hỏng → ValidationError → E9.
-    Q-6C-10: thêm `calibrated_prob` có giá trị — B12 chỉ ra AUTO do LLM khi đã hiệu chỉnh (D-38); thiếu = state lạ → không thực thi."""
+def legacy_llm_auto(state: Any) -> bool:
+    """Checkpoint CŨ do LLM cho tự chạy (`decided_by="llm"`, `route="AUTO"`; D-42, đã gỡ ở D-104 D05). CHỈ để ghi audit/ghi chú — KHÔNG BAO
+    GIỜ là căn cứ thực thi, nên không xét hash hay xác suất. `risk` None/vắng → False; `risk` hỏng → ValidationError → E9 (Q-6C-11)."""
     raw = state.get("risk")
     if raw is None:
         return False
     risk = RiskDecision.model_validate(raw)
-    return (
-        risk.decided_by == "llm" and risk.route == "AUTO" and state.get("action_plan_hash") == hash_action(action)
-        and risk.calibrated_prob is not None  # Q-6C-10
-    )  # fmt: skip
+    return risk.decided_by == "llm" and risk.route == "AUTO"
+
+
+def decided_by_llm(state: Any) -> bool:
+    """Phiếu duyệt mở ra từ quyết định của model cũ (checkpoint trước R3B). CHỈ để ghi audit; `risk` hỏng → ValidationError → E9."""
+    raw = state.get("risk")
+    return raw is not None and RiskDecision.model_validate(raw).decided_by == "llm"
 
 
 def watched_requester_fields() -> tuple[str, ...]:
@@ -165,6 +181,34 @@ def watched_action_facts() -> frozenset[str]:
     prefix = "action.facts."
     names = {f.removeprefix(prefix) for rule in get_policy().rules for f in rule.conditions.facts() if f.startswith(prefix)}
     return frozenset(names | {"cert_status"})
+
+
+def waited_for_review(state: Any) -> bool:
+    """Ticket đã từng chờ L1 xác minh. Chỉ B12 `_wait_for_l1` đặt khoá `risk_review_id`; giá trị None = chờ thủ công, không mở được hồ sơ —
+    vẫn là đã chờ, nên xét khoá CÓ MẶT, không xét giá trị (cùng quy ước `api/risk_reviews.py`). Không đọc bảng: mất dòng hồ sơ hay tắt cờ
+    cũng không bỏ được bước kiểm. Checkpoint chưa từng chờ (kể cả trước R2) không có hai khoá này."""
+    return "risk_review_id" in state or "risk_review_version" in state
+
+
+def same_recheck_target(state: Any, action: Action, requester: RequesterContext) -> bool:
+    """B11 và B17 phải đọc cùng đích. Dựng lại CHỈ danh tính action từ slot chuẩn hoá, không dùng fact/LLM để cấp quyền."""
+    intent, slots = state.get("intent"), state.get("slots")
+    if not isinstance(intent, str) or not isinstance(slots, dict):
+        return False
+    if any(not isinstance(k, str) or not isinstance(v, str) for k, v in slots.items()):
+        return False
+    metadata = get_action_metadata().root.get(intent)
+    if metadata is None:
+        return False
+    try:
+        candidate = build_action(intent, slots, {}, requester, metadata)
+    except (ValueError, TypeError):
+        return False
+    return (
+        (candidate.type, candidate.target, candidate.requested_for) == (action.type, action.target, action.requested_for)
+        and candidate.params == action.params
+        and all(type(v) is type(action.params[k]) for k, v in candidate.params.items())
+    )
 
 
 def fact_recheck_calls(state: Any, requester_id: str) -> list[tuple[str, dict[str, str]]]:
@@ -227,10 +271,10 @@ def make(deps: NodeDeps) -> NodeFn:
         verdict = evaluate(action, build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=hours_mode))  # [1] P8: hiện hành
         rule = {"policy_decision": verdict.decision, "matched_rule_id": verdict.rule_id,
                 "all_matched": verdict.all_matched, "write_calls": 0}  # fmt: skip
-        if verdict.decision == "deny":
+        if verdict.decision in ("deny", "technical_l2"):  # luật không cho chạy — kể cả đã duyệt
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
-                audit_detail={**rule, "recheck": "deny"}, exit_code=ExitCode.E5.value,
+                audit_detail={**rule, "recheck": verdict.decision}, exit_code=ExitCode.E5.value,
                 escalation_reason_detail="recheck_failed",
             )  # fmt: skip
         via_approval = bool(state.get("approval_id")) or state.get("approval_result") is not None
@@ -270,14 +314,22 @@ def make(deps: NodeDeps) -> NodeFn:
                     audit_detail={**rule, "recheck": "no_decided_by"}, exit_code=ExitCode.E5.value,
                     escalation_reason_detail="recheck_failed",
                 )  # fmt: skip
-        via_llm = not via_approval and not verdict.matched and llm_auto(state, action)  # 6C P6 (D-42)
-        if not approved and not via_llm and (verdict.decision == "approval_required" or not verdict.matched):
+            if not verdict.matched:  # R3B: phiếu duyệt chỉ có giá trị khi có LUẬT hiện hành đứng sau
+                by_llm = decided_by_llm(state)
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                    audit_detail={**rule, "recheck": "approval_without_rule", **({"legacy_llm_approval": True} if by_llm else {})},
+                    exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
+                    escalation_note=APPROVAL_WITHOUT_RULE_NOTE,
+                )  # fmt: skip
+        if not approved and not (verdict.matched and verdict.decision == "allow"):  # D-104 D05: chỉ duyệt hoặc luật `allow`
+            legacy = legacy_llm_auto(state)
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
-                audit_detail={**rule, "recheck": "not_approved"}, exit_code=ExitCode.E5.value,
-                escalation_reason_detail="recheck_failed",
+                audit_detail={**rule, "recheck": "not_approved", **({"legacy_llm_auto": True} if legacy else {})},
+                exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
+                escalation_note=LEGACY_LLM_AUTO_NOTE if legacy else None,
             )  # fmt: skip
-        matched = True if via_llm else matched  # điểm log 7 `action_plan_hash_matched` (TQ-10)
 
         people = list(dict.fromkeys([requester.user_id, action.requested_for]))  # [3] D-15 (sửa)
         lookups = list(dict.fromkeys([*people, *([decided_by] if decided_by else [])]))  # P13: + người đã duyệt, CÙNG gather
@@ -334,9 +386,27 @@ def make(deps: NodeDeps) -> NodeFn:
                     exit_code=ExitCode.E5.value, escalation_reason_detail="approver_no_longer_valid",
                 )  # fmt: skip
 
-        # [3c] N1 — chỉ ca ĐÃ QUA DUYỆT: khe thời gian (chờ duyệt, tới 30 phút) nằm ở đây; ca AUTO đi B11 → B12 → B17 trong CÙNG lượt,
-        # fact B11 vừa đọc.
-        if via_approval and (calls := fact_recheck_calls(state, requester.user_id)):
+        # [3c] N1 — ca ĐÃ QUA DUYỆT hoặc ĐÃ CHỜ L1 xác minh: khe thời gian (tới 30 phút / 24 giờ) nằm ở đây; ca AUTO thường đi
+        # B11 → B12 → B17 trong CÙNG lượt, fact B11 vừa đọc.
+        post_review = waited_for_review(state)
+        review_id = state.get("risk_review_id")
+        # Không có hồ sơ hoặc slot không còn là cùng đích/action thì không thể chứng minh dữ kiện đã đọc; dừng an toàn.
+        if post_review and not (isinstance(review_id, str) and review_id.isascii()
+                                and review_id.isdigit() and review_id[0] != "0"
+                                and same_recheck_target(state, action, requester)):
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                audit_detail={**rule, "recheck": "facts_unverified", "post_review": True}, exit_code=ExitCode.E5.value,
+                escalation_reason_detail="recheck_failed",
+            )  # fmt: skip
+        calls = fact_recheck_calls(state, requester.user_id) if via_approval or post_review else []
+        if post_review and not calls:  # không có đường đọc lại đích → không xác nhận được dữ kiện còn đúng
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                audit_detail={**rule, "recheck": "facts_unverified", "post_review": True}, exit_code=ExitCode.E5.value,
+                escalation_reason_detail="recheck_failed",
+            )  # fmt: skip
+        if calls:
             outs = await _reads(calls)
             for outcome in outs:  # lỗi hợp đồng (bug) ném trước — E9; hết hạn lượt sau — E2
                 if isinstance(outcome, BaseException) and not isinstance(outcome, TurnBudgetExceeded):
@@ -354,14 +424,22 @@ def make(deps: NodeDeps) -> NodeFn:
                     escalation_reason_detail="tool_system_error",
                 )  # fmt: skip
             reread = fresh_facts(state, outs, requester.user_id)
-            snapshot = set(action.facts) & vpn.DEVICE_FACTS if state.get("intent") == "vpn" else set(action.facts)
+            if post_review and not watched_facts & set(reread):  # đọc được nhưng không ra fact nào luật dùng → chưa xác nhận được gì
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                    audit_detail={**rule, "recheck": "facts_unverified", "post_review": True}, exit_code=ExitCode.E5.value,
+                    escalation_reason_detail="recheck_failed",
+                )  # fmt: skip
+            # VPN chỉ đọc lại phần MÁY. Sau khi chờ L1, fact luật dùng mà không đọc lại được (theo người) cũng tính là đổi → chặn.
+            device_only = state.get("intent") == "vpn" and not post_review
+            snapshot = set(action.facts) & vpn.DEVICE_FACTS if device_only else set(action.facts)
             keys = watched_facts & (set(reread) | snapshot)
             changed = sorted(k for k in keys if reread.get(k, _MISSING) != action.facts.get(k, _MISSING))
             if changed:
                 return await goto(
                     state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
-                    audit_detail={**rule, "recheck": "facts_changed", "fields": changed}, exit_code=ExitCode.E5.value,
-                    escalation_reason_detail="recheck_failed",
+                    audit_detail={**rule, "recheck": "facts_changed", "fields": changed, **({"post_review": True} if post_review else {})},
+                    exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
                 )  # fmt: skip
 
         try:  # [4–5]

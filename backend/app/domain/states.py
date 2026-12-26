@@ -86,6 +86,10 @@ PARENT_ONLY: Final[frozenset[Transition]] = frozenset({
     *((a, b) for a in (S_CLASSIFYING, S_CONFIRMING) for b in (S_RESOLVED, S_REJECTED, S_ESCALATED)),
 })  # fmt: skip
 
+# D-104 D04 (M5 rework R3A): B12 kết thúc ngay khi luật CẤM khớp — chỉ hợp lệ khi `risk` sắp ghi là quyết định `deny` của LUẬT. Không nằm
+# trong bảng 2.1: mọi ca khác (kể cả LLM) vẫn không đi được từ `S_ASSESSING` sang `S_REJECTED`. Không thêm trạng thái.
+DENY_ONLY: Final[frozenset[Transition]] = frozenset({(S_ASSESSING, S_REJECTED)})
+
 
 def is_allowed(
     state: Mapping[str, Any], frm: str, to: str, *, rediagnose_on_new_slot: bool = False
@@ -99,6 +103,9 @@ def is_allowed(
         return True
     if to == S_ESCALATED and frm in ALL_STATES and frm not in TERMINAL | {S_ESCALATED}:
         return True  # quy tắc 2: hướng an toàn (E2, E9)
+    if (frm, to) in DENY_ONLY:
+        risk = state.get("risk")
+        return _field(risk, "decided_by") == "rule" and _field(risk, "policy_decision") == "deny"
     return bool(state.get("is_parent")) and (frm, to) in PARENT_ONLY  # quy tắc 3
 
 
@@ -138,9 +145,11 @@ def _plan_hash_same(view: Mapping[str, Any]) -> bool:
 FORBIDDEN: Final[tuple[ForbiddenRule, ...]] = (
     ForbiddenRule(
         "F1_rule_bypass",
-        "S_ASSESSING → S_EXECUTING khi khớp deny hoặc approval_required",
+        # D-104 D01, D05 (R3A): thêm `technical_l2` và MỌI quyết định do LLM — chỉ luật mở được AUTO.
+        "S_ASSESSING → S_EXECUTING khi khớp deny, approval_required, technical_l2 hoặc do LLM quyết định",
         lambda v, frm, to, step, event: (frm, to) == (S_ASSESSING, S_EXECUTING)
-        and _field(v.get("risk"), "policy_decision") in {"deny", "approval_required"},
+        and (_field(v.get("risk"), "policy_decision") in {"deny", "approval_required", "technical_l2"}
+             or _field(v.get("risk"), "decided_by") == "llm"),
     ),
     ForbiddenRule(
         "F2_no_approval",

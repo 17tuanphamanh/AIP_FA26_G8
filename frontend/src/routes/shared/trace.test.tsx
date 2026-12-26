@@ -14,7 +14,7 @@ import { AuthContext, type AuthValue } from "../../auth/context.ts";
 import { RequirePerm } from "../../auth/RequireAuth.tsx";
 import { ApprovalTraceLink, EscalationTraceLink, TicketTraceLink, TicketTraceRoute } from "./TicketTrace.tsx";
 import { MA_KET_THUC, nhanIT } from "../../lib/nhan.ts";
-import { closeNoteLine, TRACE_FORBIDDEN_TEXT, TRACE_INVALID_TEXT, TRACE_NOT_FOUND_TEXT } from "./traceText.ts";
+import { closeNoteLine, policyLine, TRACE_FORBIDDEN_TEXT, TRACE_INVALID_TEXT, TRACE_NOT_FOUND_TEXT } from "./traceText.ts";
 
 const clients: QueryClient[] = [];
 afterEach(() => {
@@ -190,6 +190,14 @@ describe("thẻ đóng ca L2 (B20 escalation_closed) — lô N (N7)", () => {
       "Kết cục: chưa rõ",
       "Kết cục: chưa rõ",
     ]);
+  });
+});
+
+describe("D-104 R3 — quyết định của luật ở thẻ đánh giá rủi ro", () => {
+  it("technical_l2 → chuyển kỹ thuật viên điều tra; deny → không được phép, KHÔNG nói chuyển L2", () => {
+    const policy = TRACE.steps[5]!.policy!;
+    expect(policyLine({ ...policy, policy_decision: "technical_l2" })).toBe("Đánh giá rủi ro: chuyển kỹ thuật viên điều tra — theo luật");
+    expect(policyLine({ ...policy, policy_decision: "deny" })).toBe("Đánh giá rủi ro: không được phép theo chính sách — theo luật");
   });
 });
 

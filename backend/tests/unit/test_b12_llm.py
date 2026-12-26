@@ -9,6 +9,8 @@ Viết TỪ ĐẶC TẢ trước code — node gọi trực tiếp (khung `test_
 - Điểm log 4 ca LLM: khoá `detail` cũ + `calibrated_prob`, `thresholds`, `factors`, `kb_gap`, `calibrator_version`; D-67 (thay
   Q-6C-3): `strategy` ở MỌI đường điểm 4, có EVAL_MODE hay không. Chiến lược đặt trên ticket (`h.tickets.strategies`), không qua deps. Lineage ca LLM thêm `prompt_id`, `prompt_version`, `model`, `p_method`,
   `calibrator_version` (P5). Không trường nào mang `rationale` (D-40).
+- D-104 R3B (sửa có chủ ý): đường LLM bản cũ chỉ còn ở EVAL_MODE → `_node` mặc định `eval_mode=True`. Lúc vận hành (`eval_mode=False`)
+  không luật nào khớp → dừng ở E5 `llm_layer_disabled`, 0 lời gọi model — nhóm test "R3B" cuối file.
 """
 
 import json
@@ -21,8 +23,6 @@ import pytest
 import yaml
 from app.core.clock import FakeClock
 from app.core.errors import LLMBudgetExceeded, LLMSchemaError, LLMUnavailable
-from app.core.hashing import hash_action
-from app.domain.action import Action
 from app.domain.risk_factors import FactorCode
 from app.domain.states import S_ASSESSING, S_ESCALATED, S_EXECUTING
 from app.domain.ticket_state import ChunkRef, RiskDecision
@@ -32,7 +32,7 @@ from app.llm.ports import CachePolicy, LLMMeta, Role, Sensitivity
 from app.risk.calibrator import Calibrator, CalibratorParams, FitInfo
 from app.risk.estimator import LlmRiskEstimator, PMethod, RiskEstimate
 from app.risk.models import RiskContext
-from app.risk.strategy import Strategy
+from app.risk.strategy import LLM_AUTO_REMOVED, Strategy
 from pydantic import BaseModel
 from tests.fakes.graph import GraphHarness
 from tests.fakes.llm import Gateway, make_gateway
@@ -46,6 +46,8 @@ from tests.unit.test_b12_assess import (
     _requester,
     _run,
     _state,
+    assert_llm_down_to_l1,
+    assert_runtime_gate,
 )
 
 REPO = Path(__file__).resolve().parents[3]
@@ -94,7 +96,7 @@ def _scripts(p: float | None = None, **kw: Any) -> dict[str, Script]:
 
 async def _node(
     state: dict[str, Any], *, at: datetime = IN_HOURS, scripts: dict[str, Script] | None = None,
-    estimator: Any = None, calibrator: Calibrator | None = None, strategy: Strategy = "hybrid", eval_mode: bool = False,
+    estimator: Any = None, calibrator: Calibrator | None = None, strategy: Strategy = "hybrid", eval_mode: bool = True,
     p_method: PMethod = "self_report", boundary: bool = False,
 ) -> tuple[dict[str, Any], GraphHarness, Gateway]:  # fmt: skip
     gw = make_gateway(scripts if scripts is not None else vpn_scripts())
@@ -157,6 +159,7 @@ async def test_c3_no_match_uncalibrated_low_raw_goes_hitl_b15() -> None:
     assert (row["decided_by"], row["raw_prob"], row["p_method"], row["risk_level"]) == ("llm", 0.02, "self_report", "medium")
     assert row.get("calibrated_prob") is None  # cột chỉ có khi khác None
     assert "chưa hiệu chỉnh" in row["reason"]
+    assert LLM_AUTO_REMOVED not in row["reason"]  # HITL vì CHƯA HIỆU CHỈNH (D-38), không phải nhờ lớp chặn AUTO của D-104 đứng sau (M-6C-9)
     detail = row["detail"]
     assert detail["raw_prob"] == 0.02
     assert detail["calibrated_prob"] is None
@@ -169,9 +172,8 @@ async def test_c3_no_match_uncalibrated_low_raw_goes_hitl_b15() -> None:
 
 
 @pytest.mark.asyncio
-async def test_c3_point4_detail_keys_exact_without_eval_mode() -> None:
-    """P5 / TQ-6 — sửa có chủ ý theo D-67: điểm 4 ca LLM, `eval_mode` False → đúng khoá cũ + 5 khoá mới + `strategy` (trước D-67,
-    Q-6C-3: KHÔNG có `strategy`)."""
+async def test_c3_point4_detail_keys_exact() -> None:
+    """P5 / TQ-6 — điểm 4 ca LLM → đúng khoá cũ + 5 khoá mới + `strategy` (D-67). R3B: ca LLM chỉ còn ở EVAL_MODE."""
     _, h, _ = await _node(_no_match(), scripts=_scripts(0.02))
     detail = _point4(h)["detail"]
     assert set(detail) == LLM_POINT4
@@ -209,28 +211,28 @@ async def test_c4_d98_llm_high_risk_carries_factor_codes() -> None:
     assert "risk_factors" not in rule_out
 
 
-# ---- c5: calibrator + raw 0,05 + có bằng chứng → AUTO + action_plan_hash -------------------------------------------------
+# ---- c5: calibrator + raw 0,05 + có bằng chứng → HITL (D-104 D05; trước: AUTO + action_plan_hash, D-42) --------------------
 
 
 @pytest.mark.asyncio
-async def test_c5_calibrated_low_p_with_evidence_auto_sets_action_plan_hash() -> None:
-    """c5 (P3, D-42): không khớp + calibrator Platt a=1,b=0 + raw 0,05 + có bằng chứng → AUTO → `S_EXECUTING`/B17; update có
-    `action_plan_hash == hash_action(action)`; dòng điểm 4 mang cùng cột `action_plan_hash`."""
-    state = _no_match()
-    out, h, gw = await _node(state, scripts=_scripts(0.05), calibrator=CAL)
+@pytest.mark.parametrize("strategy", ["hybrid", "hybrid_guarded"])
+async def test_c5_calibrated_low_p_with_evidence_is_never_auto(strategy: Strategy) -> None:
+    """c5 (sửa có chủ ý theo D-104 D05 — gỡ D-42): đủ mọi điều kiện cũ để LLM tự cho chạy (không khớp, calibrator Platt, p = 0,05, có bằng
+    chứng) → vẫn chờ L1; KHÔNG đặt `action_plan_hash`; xác suất vẫn ghi đủ ở điểm 4 để đối chiếu."""
+    out, h, gw = await _node(_no_match(), scripts=_scripts(0.05), calibrator=CAL, strategy=strategy)
     assert _b14_calls(gw) == ["b14_risk_estimate"]
-    assert (out["status"], out["next"]) == (S_EXECUTING, "b17_execute")
-    expected = hash_action(Action.model_validate(state["intended_action"]))
-    assert out["action_plan_hash"] == expected
+    assert (out["status"], out["next"]) == (S_ASSESSING, "b15_prepare_approval")
+    assert "exit_code" not in out and out.get("action_plan_hash") is None
     risk = _risk(out)
-    assert (risk.decided_by, risk.policy_decision, risk.route, risk.risk_level) == ("llm", None, "AUTO", "low")
+    assert (risk.decided_by, risk.policy_decision, risk.route, risk.risk_level) == ("llm", None, "HITL", "medium")
     assert risk.calibrated_prob == pytest.approx(0.05, abs=1e-9)
+    assert risk.reason.endswith(LLM_AUTO_REMOVED)
     row = _point4(h)
-    assert row["action_plan_hash"] == expected
+    assert row.get("action_plan_hash") is None
     assert row["calibrated_prob"] == pytest.approx(0.05, abs=1e-9)
     detail = row["detail"]
     assert detail["calibrated_prob"] == pytest.approx(0.05, abs=1e-9)
-    assert (detail["route"], detail["kb_gap"], detail["calibrator_version"]) == ("AUTO", False, CAL.params.version)
+    assert (detail["route"], detail["kb_gap"], detail["calibrator_version"]) == ("HITL", False, CAL.params.version)
     assert detail["thresholds"] == THRESHOLDS
     _assert_llm_path_events(h)
 
@@ -267,29 +269,27 @@ async def test_c6a_empty_evidence_kb_gap_demotes_auto_to_hitl(chunks: list[Chunk
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("n_chunks", "trimmed", "route"), [
-    (2, 2, "HITL"),   # (b) gateway cắt hết 2 khối đã gửi
-    (5, 3, "HITL"),   # (c) 5 đoạn đạt ngưỡng, gửi 3 (MAX_EVIDENCE), cắt cả 3 (Q-6C-4)
-    (5, 2, "AUTO"),   # (d) đối chứng: còn 1 khối tới LLM
-    (2, 1, "AUTO"),   # đối chứng: còn 1 khối
+@pytest.mark.parametrize(("n_chunks", "trimmed", "gap"), [
+    (2, 2, True),    # (b) gateway cắt hết 2 khối đã gửi
+    (5, 3, True),    # (c) 5 đoạn đạt ngưỡng, gửi 3 (MAX_EVIDENCE), cắt cả 3 (Q-6C-4)
+    (5, 2, False),   # (d) đối chứng: còn 1 khối tới LLM
+    (2, 1, False),   # đối chứng: còn 1 khối
 ], ids=["b-2-cat-2", "c-5-cat-3", "d-5-cat-2", "2-cat-1"])  # fmt: skip
-async def test_c6_trimmed_evidence_kb_gap(n_chunks: int, trimmed: int, route: str) -> None:
-    """c6 (b)(c)(d) (N4, Q-6C-4, M-6C-8): `kb_gap = (min(len(evidence), 3) - est.evidence_trimmed) <= 0`. Calibrator a=1,b=0 +
-    raw 0,05: cắt hết khối đã gửi → HITL; còn ≥ 1 khối → AUTO. Estimator giả ép `evidence_trimmed`."""
+async def test_c6_trimmed_evidence_kb_gap(n_chunks: int, trimmed: int, gap: bool) -> None:
+    """c6 (b)(c)(d) (N4, Q-6C-4, M-6C-8): `kb_gap = (min(len(evidence), 3) - est.evidence_trimmed) <= 0`. D-104 D05 (sửa có chủ ý): còn
+    bằng chứng cũng không ra AUTO nữa — cả hai → HITL, khác nhau ở `kb_gap` và câu lý do. Estimator giả ép `evidence_trimmed`."""
     fake = FakeRiskEstimator(_est(0.05, trimmed))
     chunks = [_chunk(i) for i in range(n_chunks)]
     out, h, _ = await _node(_no_match(chunks), estimator=fake, calibrator=CAL)
     [(_, _, seen)] = fake.calls
     assert len(seen) == n_chunks  # B12 đưa đủ bằng chứng đạt ngưỡng cho estimator
     risk = _risk(out)
-    assert (risk.decided_by, risk.route) == ("llm", route)
-    detail = _point4(h)["detail"]
-    assert detail["kb_gap"] is (route == "HITL")
-    if route == "AUTO":
-        assert (out["status"], out["next"]) == (S_EXECUTING, "b17_execute")
-    else:
-        assert (out["status"], out["next"]) == (S_ASSESSING, "b15_prepare_approval")
-        assert KB_GAP_SENTENCE in _point4(h)["reason"]
+    assert (risk.decided_by, risk.route) == ("llm", "HITL")
+    assert (out["status"], out["next"]) == (S_ASSESSING, "b15_prepare_approval")
+    row = _point4(h)
+    assert row["detail"]["kb_gap"] is gap
+    assert (KB_GAP_SENTENCE in row["reason"]) is gap
+    assert (LLM_AUTO_REMOVED in row["reason"]) is not gap
 
 
 class TrimmingLlm:
@@ -346,20 +346,19 @@ async def test_c6e_estimator_carries_trimmed_evidence_from_meta(p_method: PMetho
     assert est.evidence_trimmed == expected
 
 
-# ---- c7: lỗi estimator → E5 llm_layer_disabled (giữ) -------------------------------------------------------------------
+# ---- c7: lỗi estimator → L1 (D-104 R3A; trước: E5 llm_layer_disabled) ---------------------------------------------------
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exc", [LLMUnavailable("x"), LLMSchemaError("x"), LLMBudgetExceeded("x")],
                          ids=["LLMUnavailable", "LLMSchemaError", "LLMBudgetExceeded"])  # fmt: skip
-async def test_c7_estimator_error_keeps_e5_llm_layer_disabled(exc: Exception) -> None:
-    """c7 (P3 "giữ nguyên nhánh"): estimator ném `LLMUnavailable`/`LLMSchemaError`/`LLMBudgetExceeded` → E5
-    `llm_layer_disabled`, `event="llm_layer_disabled"` (không AUTO, không HITL) — kể cả khi đã có calibrator."""
+async def test_c7_estimator_error_goes_to_l1(exc: Exception) -> None:
+    """c7 (sửa có chủ ý theo D-104 R3A): estimator ném `LLMUnavailable`/`LLMSchemaError`/`LLMBudgetExceeded` → B15 (L1 xem),
+    `event="llm_layer_disabled"`; không AUTO, không L2, không mã thoát — kể cả khi đã có calibrator."""
     fake = FakeRiskEstimator(exc)
     out, h, _ = await _node(_no_match(), estimator=fake, calibrator=CAL)
     assert len(fake.calls) == 1
-    assert (out["status"], out["next"], out["exit_code"]) == (S_ESCALATED, "b20_audit", "E5")
-    assert out["escalation_reason_detail"] == "llm_layer_disabled"
+    assert_llm_down_to_l1(out)
     [row] = h.audit.of("t1", "llm_layer_disabled")
     assert row["detail"]["estimator_error"] == type(exc).__name__
 
@@ -433,24 +432,25 @@ async def test_q6c3_eval_mode_writes_strategy_on_every_point4_path(path: str) ->
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["luat", "llm"])
-@pytest.mark.parametrize("strategy", ["hybrid", "hybrid_guarded"])
-async def test_d67_no_eval_mode_still_writes_strategy(path: str, strategy: Strategy) -> None:
-    """D-67 (thay `test_q6c3_no_eval_mode_no_strategy_key` — trước: khoá `strategy` VẮNG khi không EVAL_MODE): `deps.eval_mode`
-    False → `detail.strategy` = chiến lược của ticket ở mọi đường điểm 4."""
+@pytest.mark.parametrize("path", ["luat", "khong-khop"])
+@pytest.mark.parametrize(("strategy", "ran"), [("hybrid", "hybrid"), ("rule_only", "rule_only"), ("hybrid_guarded", "hybrid")])
+async def test_d67_no_eval_mode_still_writes_strategy(path: str, strategy: Strategy, ran: str) -> None:
+    """D-67: lúc vận hành `detail.strategy` có ở mọi đường điểm 4. R3B (sửa có chủ ý): ghi chiến lược THỰC CHẠY — ticket mở trước R3B mang
+    `hybrid_guarded` chạy và ghi `hybrid`; luật khớp → quyết bằng luật; 0 lời gọi model ở cả hai đường."""
     state = _rule_match() if path == "luat" else _no_match()
-    _, h, _ = await _node(state, scripts=_scripts(0.02), eval_mode=False, strategy=strategy)
-    assert _point4(h)["detail"]["strategy"] == strategy
+    _, h, gw = await _node(state, scripts=_scripts(0.02), eval_mode=False, strategy=strategy)
+    [row] = h.audit.of("t1", "risk_decided" if path == "luat" else "llm_layer_disabled")
+    assert (row["detail"]["strategy"], row["decided_by"]) == (ran, "rule")
+    assert _b14_calls(gw) == []
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("eval_mode", [True, False], ids=["danh-gia", "deps-mac-dinh"])
-async def test_q6c3_rule_only_no_match_goes_hitl_without_llm(eval_mode: bool) -> None:
+async def test_q6c3_rule_only_no_match_goes_hitl_without_llm() -> None:
     """P3 + st8 + Q-6C-3: ticket `strategy="rule_only"` + không khớp → HITL (B15), `decided_by="rule"`, `policy_decision=None`,
-    reason đúng chữ [Chốt B12 §5]; estimator 0 lần, 0 lời gọi `b14_*`. D-67 (sửa có chủ ý): `detail.strategy == "rule_only"` ở CẢ
-    hai chế độ (trước: chỉ khi eval_mode)."""
+    reason đúng chữ [Chốt B12 §5]; estimator 0 lần, 0 lời gọi `b14_*`. R3B (sửa có chủ ý): chỉ còn đúng ở EVAL_MODE (đo RQ1); vận hành →
+    `test_r3b_runtime_no_rule_fails_closed`."""
     fake = FakeRiskEstimator(_est(0.05, 0))
-    out, h, gw = await _node(_no_match(), estimator=fake, calibrator=CAL, strategy="rule_only", eval_mode=eval_mode)
+    out, h, gw = await _node(_no_match(), estimator=fake, calibrator=CAL, strategy="rule_only", eval_mode=True)
     assert fake.calls == []
     assert _b14_calls(gw) == []
     assert (out["status"], out["next"]) == (S_ASSESSING, "b15_prepare_approval")
@@ -460,3 +460,32 @@ async def test_q6c3_rule_only_no_match_goes_hitl_without_llm(eval_mode: bool) ->
     row = _point4(h)
     assert (row["decided_by"], row["detail"]["route"]) == ("rule", "HITL")
     assert row["detail"]["strategy"] == "rule_only"
+
+
+# ---- R3B (D-104, TẠM tới R4): vận hành + không luật nào khớp → dừng, model cũ không được hỏi ------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strategy", ["hybrid", "rule_only", "hybrid_guarded"])
+@pytest.mark.parametrize("raw", [0.02, 0.5, 0.95])
+async def test_r3b_runtime_no_rule_fails_closed(strategy: Strategy, raw: float) -> None:
+    """Đủ mọi điều kiện cũ để model quyết (calibrator, bằng chứng, p thấp/giữa/cao) mà KHÔNG EVAL_MODE → estimator 0 lần, không phiếu, không
+    B17, kết quả không phụ thuộc p: E5 `llm_layer_disabled`, `decided_by=rule`, `policy_decision` null, có ghi chú cho người nhận."""
+    fake = FakeRiskEstimator(_est(raw, 0))
+    out, h, gw = await _node(_no_match(), estimator=fake, calibrator=CAL, strategy=strategy, eval_mode=False)
+    assert fake.calls == [] and gw.llm.calls == []
+    assert h.approvals.count("t1") == 0
+    row = assert_runtime_gate(out, h)
+    # hai khoá `escalation_*` do `goto` thêm; không khoá nào của đường LLM (thresholds, factors, estimator_error…)
+    assert set(row["detail"]) == POINT4 | {"runtime_gate", "escalation_reason_detail", "escalation_note"}
+    [lin] = [r for r in h.audit.lineage if r["step"] == "B13/B14"]
+    assert lin.get("prompt_id") is None and lin.get("model") is None
+
+
+@pytest.mark.asyncio
+async def test_r3b_runtime_gate_does_not_depend_on_estimator_health() -> None:
+    """Model chết hay sống cũng cùng một kết quả: cổng đứng TRƯỚC estimator nên lỗi model không đẩy ca sang B15."""
+    fake = FakeRiskEstimator(LLMUnavailable("x"))
+    out, h, _ = await _node(_no_match(), estimator=fake, eval_mode=False)
+    assert fake.calls == []
+    assert "estimator_error" not in assert_runtime_gate(out, h)["detail"]

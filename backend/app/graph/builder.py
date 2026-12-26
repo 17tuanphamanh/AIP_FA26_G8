@@ -32,6 +32,7 @@ from app.graph.nodes import (
     confirm_wait,
     parent_reply_wait,
     parent_wait,
+    risk_review_wait,
 )
 from app.graph.nodes.fake import b02_screen as fake_b02_screen
 from app.graph.nodes.fake import b03_classify as fake_b03_classify
@@ -45,7 +46,7 @@ from app.graph.nodes.fake import b17_execute as fake_b17_execute
 from app.graph.nodes.fake import clarify_wait as fake_clarify_wait
 from app.graph.nodes.fake import parent_reply_wait as fake_parent_reply_wait
 from app.graph.nodes.fake import parent_wait as fake_parent_wait
-from app.graph.routing import ENTRY, ROUTES, route_next
+from app.graph.routing import ENTRY, RISK_REVIEW_NODE, route_next, routes_for
 from app.graph.tracing import NodeFn, traced
 
 type Graph = CompiledStateGraph[Any, Any, Any, Any]
@@ -107,14 +108,22 @@ def wrap_node(name: str, fn: NodeFn) -> NodeFn:
     return traced(name, with_error_boundary(name, fn))
 
 
-def build_graph(nodes: Mapping[str, NodeFn], checkpointer: BaseCheckpointSaver[Any]) -> Graph:
-    if set(nodes) != set(ROUTES):
-        raise ValueError(f"node lệch ROUTES: {sorted(set(nodes) ^ set(ROUTES))}")
+def with_risk_review(nodes: Mapping[str, NodeFn], deps: NodeDeps) -> dict[str, NodeFn]:
+    """D-104 R2: thêm node chờ L1 xác minh. Đi cùng `build_graph(..., risk_review=True)`."""
+    if deps.risk_reviews is None:
+        raise ValueError("risk_review: thiếu NodeDeps.risk_reviews")
+    return {**nodes, RISK_REVIEW_NODE: risk_review_wait.make(deps)}
+
+
+def build_graph(nodes: Mapping[str, NodeFn], checkpointer: BaseCheckpointSaver[Any], *, risk_review: bool = False) -> Graph:
+    routes = routes_for(risk_review=risk_review)
+    if set(nodes) != set(routes):
+        raise ValueError(f"node lệch ROUTES: {sorted(set(nodes) ^ set(routes))}")
     builder = StateGraph(TicketState)
     for name, fn in nodes.items():
         node: Any = wrap_node(name, fn)  # stub của LangGraph không nhận Callable chung
         builder.add_node(name, node)
     builder.add_edge(START, ENTRY)
-    for name, targets in ROUTES.items():
+    for name, targets in routes.items():
         builder.add_conditional_edges(name, route_next, sorted(targets))
     return builder.compile(checkpointer=checkpointer)

@@ -87,6 +87,8 @@ class OpenAICompatProvider:
 
     async def chat(self, req: ProviderRequest) -> ProviderResponse:
         extra: dict[str, Any] = {} if self._extra_body is None else {"extra_body": self._extra_body}
+        if req.top_p is not None:
+            extra["top_p"] = req.top_p
         try:
             r = await self._client.chat.completions.create(
                 model=req.model,

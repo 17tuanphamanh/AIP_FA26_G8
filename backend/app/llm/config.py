@@ -132,6 +132,22 @@ class FallbackCfg(BaseModel):
     model: str = Field(min_length=1)  # tên cố định — phải có dòng pricing
 
 
+class B14ReviewCfg(BaseModel):
+    """Bước rà soát M5 (R4a, D08) — KHÔNG phải một vai: không prompt nào khác dùng, không đổi `roles`/`prompt_roles`. Không có
+    `max_retries`: gọi bù thuộc bên gọi `sample_once`, một tầng duy nhất. Trần `le=` là mức đã duyệt."""
+
+    model_config = _FROZEN
+
+    provider: str
+    model: str = Field(min_length=1)  # tên cố định, như `FallbackCfg` — đổi STRONG_MODEL không đổi model của bước này
+    timeout_s: float = Field(gt=0, le=20)  # mỗi lần gọi, gồm cả chờ semaphore
+    deadline_s: float = Field(gt=1, le=50)  # cả bước, gồm một lần xét lại khi hồ sơ đổi phiên bản
+    max_tokens: int = Field(ge=1, le=900)
+    temperature: float = Field(ge=0, le=2)
+    top_p: float = Field(gt=0, le=1)
+    budget_in: int = Field(ge=1)
+
+
 class SpendCfg(BaseModel):
     model_config = _FROZEN
 
@@ -167,6 +183,7 @@ class LlmConfig(BaseModel):
     pricing: dict[str, Price]
     # Q10: prompt id → vai thực sự dùng (ghi đè trường `role` của file prompt khi chọn model/trần/timeout). Rỗng = như trước lô Q10.
     prompt_roles: dict[str, LlmRole] = Field(default_factory=dict)
+    b14_review: B14ReviewCfg | None = None  # R4a; None = không có bước rà soát, `sample_once` từ chối gọi
 
     @model_validator(mode="after")
     def _consistent(self) -> "LlmConfig":
@@ -199,6 +216,8 @@ class LlmConfig(BaseModel):
         unknown = sorted(set(used) - set(self.providers))
         if unknown:
             raise ValueError(f"llm.yaml: provider chưa khai báo: {unknown}")
+        if self.b14_review is not None and self.b14_review.provider not in used:  # wiring chỉ dựng provider của các vai
+            raise ValueError("llm.yaml b14_review: provider phải là provider một vai đang dùng")
         bad = sorted(k for k in self.pricing if not k.strip() or "${" in k)
         if bad:
             raise ValueError(f"llm.yaml: khoá pricing phải là tên model cố định (Q-3d-3): {bad}")
@@ -221,6 +240,12 @@ class Target:
 
 
 @dataclass(frozen=True)
+class B14Review:
+    cfg: B14ReviewCfg
+    target: Target
+
+
+@dataclass(frozen=True)
 class RuntimeLlm:
     """Cấu hình đã giải theo backend — thứ `LLMClient` dùng. `chains[role][0]` là đích chính."""
 
@@ -232,6 +257,7 @@ class RuntimeLlm:
     cache: CacheCfg
     # Q10: rỗng (mặc định) = mọi prompt đi vai file khai — cách harness eval và test dựng tay vẫn chạy như cũ
     prompt_roles: Mapping[str, LlmRole] = field(default_factory=dict)
+    b14_review: B14Review | None = None  # R4a
 
     def role_of(self, prompt: Prompt) -> LlmRole:
         """Vai THỰC SỰ dùng của prompt (model, `budget_in`, timeout, đích): `prompt_roles` nếu có, không thì `role` file khai."""
@@ -299,7 +325,23 @@ def resolve(cfg: LlmConfig, settings: Settings, backend: Backend) -> RuntimeLlm:
             + ", ".join(labels[m] for m in missing)
             + " — thêm dòng giá (USD/1M token) rồi khởi động lại"
         )
-    return RuntimeLlm(backend, dict(cfg.roles), chains, cfg.limits, cfg.spend, cfg.cache, dict(cfg.prompt_roles))
+    return RuntimeLlm(backend, dict(cfg.roles), chains, cfg.limits, cfg.spend, cfg.cache, dict(cfg.prompt_roles),
+                      _resolve_b14_review(cfg, backend))  # fmt: skip
+
+
+def _resolve_b14_review(cfg: LlmConfig, backend: Backend) -> B14Review | None:
+    """Đích duy nhất của bước rà soát M5. `real`: model phải có giá và provider phải tắt chế độ suy nghĩ, không thì từ chối khởi động."""
+    review = cfg.b14_review
+    if review is None:
+        return None
+    if backend == "scripted":
+        return B14Review(review, Target(SCRIPTED_PROVIDER, SCRIPTED_MODEL, None, cfg.pricing.get(SCRIPTED_MODEL)))
+    if (cfg.providers[review.provider].extra_body or {}).get("thinking") != {"type": "disabled"}:
+        raise RuntimeError(f"llm.yaml b14_review: provider {review.provider} chưa tắt `thinking` — từ chối khởi động")
+    price = cfg.pricing.get(review.model)
+    if price is None:
+        raise RuntimeError(f"llm.yaml b14_review: model {review.model!r} không có dòng pricing — từ chối khởi động")
+    return B14Review(review, Target(review.provider, review.model, None, price))
 
 
 def check_prompt_roles(cfg: LlmConfig, registry: PromptRegistry) -> None:
@@ -347,3 +389,8 @@ def check_timing(cfg: LlmConfig, stale_turn_seconds: float) -> None:
                 f"llm.yaml roles.{r}: deadline_s = {role.deadline_s:g}s < thời gian retry tối đa {worst:.2f}s "
                 "(lần thử cuối không bao giờ tới) — từ chối khởi động"
             )
+    if cfg.b14_review is not None and not cfg.b14_review.deadline_s < half:
+        raise RuntimeError(
+            f"llm.yaml b14_review: deadline_s = {cfg.b14_review.deadline_s:g}s ≥ WORKER_STALE_TURN_SECONDS/2 = {half:g}s"
+            " — từ chối khởi động"
+        )

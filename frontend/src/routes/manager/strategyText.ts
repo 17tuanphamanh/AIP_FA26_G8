@@ -1,6 +1,6 @@
 // Chữ của khối "Cách xử lý của hệ thống" (D-67) và tên chiến lược dùng chung cho tab "So sánh phương án". Hàm thuần.
-// Tên 3 lựa chọn ĐÚNG D-67 mục 2. Mô tả TRUNG TÍNH (không khen/chê phương án nào — D-67: các lựa chọn chỉ khác nhau ở
-// khối lượng việc của người), đối chiếu backend/app/risk/strategy.py.
+// Tên ĐÚNG D-67 mục 2; D-104 R3: chỉ còn 2 lựa chọn, `hybrid_guarded` giữ TÊN để đọc lịch sử và cột so sánh. Mô tả TRUNG TÍNH
+// (không khen/chê phương án nào). Yêu cầu không khớp luật nào: chỉ nói "cần người xử lý" — ai xử lý và LLM góp gì là việc của R4.
 import { REASON_MAX, REASON_MIN, reasonLength } from "../../api/strategy.ts";
 import type { RuntimeStrategy } from "../../api/types.ts";
 import { labelOf } from "../../lib/lookup.ts";
@@ -8,16 +8,18 @@ import { labelOf } from "../../lib/lookup.ts";
 export const STRATEGY_HEADING = "Cách xử lý của hệ thống";
 
 export const STRATEGY_OPTIONS: readonly { key: RuntimeStrategy; title: string; desc: string }[] = [
-  { key: "rule_only", title: "Chỉ dùng luật", desc: "Bảng luật quyết định; yêu cầu không khớp luật nào được chuyển người duyệt." },
-  { key: "hybrid", title: "Kết hợp luật và LLM (mặc định)", desc: "Có luật khớp thì luật quyết định; không khớp luật nào thì LLM ước lượng." },
+  { key: "rule_only", title: "Chỉ dùng luật", desc: "Bảng luật quyết định; yêu cầu không khớp luật nào cần người xử lý." },
   {
-    key: "hybrid_guarded",
-    title: "LLM xét mọi yêu cầu, luật làm lớp chặn cuối",
-    desc: "Luật cần duyệt hoặc cấm được giữ nguyên; các yêu cầu còn lại LLM xét thêm và chỉ có thể nâng mức cần người. Khi lớp AI không phản hồi, các việc luật cho tự làm sẽ chuyển kỹ thuật viên L2.",
+    key: "hybrid",
+    title: "Kết hợp luật và LLM (mặc định)",
+    desc: "Có luật khớp thì luật quyết định; không khớp luật nào thì cần người xử lý, LLM không tự cho thực hiện.",
   },
 ];
 
-const STRATEGY_NAME: Record<string, string> = Object.fromEntries(STRATEGY_OPTIONS.map((o) => [o.key, o.title]));
+const STRATEGY_NAME: Record<string, string> = {
+  ...Object.fromEntries(STRATEGY_OPTIONS.map((o) => [o.key, o.title])),
+  hybrid_guarded: "LLM xét mọi yêu cầu, luật làm lớp chặn cuối", // chỉ đọc
+};
 /** Tên hiển thị theo khoá chiến lược; khoá lạ → hiện nguyên khoá. */
 export const strategyName = (key: string): string => labelOf(STRATEGY_NAME, key);
 

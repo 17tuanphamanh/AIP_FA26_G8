@@ -24,7 +24,7 @@ from tests.unit.test_b17_llm_auto import (
     IN_HOURS,
     ME,
     Env,
-    _access_grant,
+    _access_full,
     _approved,
     _assert_executed,
     _base_state,
@@ -65,7 +65,7 @@ async def test_b16_timeout_khong_co_nguoi_duyet() -> None:
 async def test_b18_qua_duyet_ghi_nguoi_duyet_va_hash(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(b17_execute, "fact_recheck_calls", lambda state, rid: [])  # như đối chứng c9 (fact viết tay)
     env = Env(IN_HOURS)
-    action = _access_grant()
+    action = _access_full()  # R08 — R3B: phiếu phải có luật hiện hành đứng sau
     state = _base_state(action, other=action.requested_for != ME, status=S_EXECUTING)
     a_id = await _approved(env, action)
     state.update(approval_id=a_id, approval_result="approved", action_plan_hash=hash_action(action))

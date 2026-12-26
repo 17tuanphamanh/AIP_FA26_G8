@@ -22,7 +22,12 @@ import pytest
 from app.audit.check import Missing, SecretHit, load, readonly_engine, render, run
 from app.core.hashing import hash_action
 from app.domain.action import Action
-from app.domain.states import S_CONFIRMING, S_ESCALATED, S_PENDING_APPROVAL
+from app.domain.states import (
+    S_CONFIRMING,
+    S_ESCALATED,
+    S_PENDING_APPROVAL,
+    S_REJECTED,
+)
 from app.executor.txlog import SqlTxLog
 from app.graph.fakes import FakeScenario
 from app.graph.nodes import b12_assess
@@ -640,17 +645,19 @@ async def test_i9_primary_and_backup_click_together_one_execution(stack: Stack) 
     assert b16 == [("B16", "approved"), ("B16", "late_event")], b16
 
 
-async def test_i10_deny_rule_e5_no_approval_queue(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_i10_deny_rule_rejected_no_approval_queue(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
     """i10 (x13, cổng 4 "deny không vào hàng đợi duyệt" [Chốt]): luật `deny` tiêm bằng monkeypatch (khuôn x13 unit — KHÔNG thêm vào
-    policy.json) → B12 E5, `escalations.is_deny_case`; 0 phiếu, 0 dòng step B15, 0 lời gọi ghi."""
+    policy.json) → D-104 D04 (sửa có chủ ý; trước: B12 E5 + escalation `is_deny_case`): `S_REJECTED`, `rejected_by_policy`, 0 escalation;
+    0 phiếu, 0 dòng step B15, 0 lời gọi ghi."""
     verdict = RuleVerdict(matched=True, decision="deny", rule_id="R12", all_matched=["R12", "R19", "R20"], description="Cấm")
     monkeypatch.setattr(b12_assess, "evaluate", lambda action, ctx: verdict)
     async with gate3(stack.pg, stack.qdrant_url, stack.mock, clock=at_ict(10), scripts=vpn_scripts()) as p, api(p) as a:
         ticket = await a.create(CHAU, HITL_TEXT)
         TICKETS.append(ticket)
         view = await a.view(ticket, CHAU)
-    assert (view["final_state"], view["exit_code"]) == (S_ESCALATED, "E5"), view
-    assert await rows(p.rw, "SELECT exit_code, is_deny_case FROM escalations WHERE ticket_id = :t", t=ticket) == [("E5", True)]
+    assert (view["final_state"], view["exit_code"]) == (S_REJECTED, None), view
+    assert await rows(p.rw, "SELECT close_reason FROM tickets WHERE ticket_id = :t", t=ticket) == [("rejected_by_policy",)]
+    assert await rows(p.rw, "SELECT exit_code FROM escalations WHERE ticket_id = :t", t=ticket) == []
     assert await rows(p.rw, "SELECT policy_decision FROM audit_logs WHERE ticket_id = :t AND event = 'risk_decided'",
                       t=ticket) == [("deny",)]  # fmt: skip
     assert await scalar(p.rw, "SELECT count(*) FROM approvals WHERE ticket_id = :t", t=ticket) == 0

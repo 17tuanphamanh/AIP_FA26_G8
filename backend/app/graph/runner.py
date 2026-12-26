@@ -86,7 +86,8 @@ DURABILITY: Durability = "sync"  # NGHI-3 — xem docstring module
 PARENT_WAIT = "parent_wait"
 # T20b P6: con kết thúc (None) / dừng chờ người dùng → đánh thức cha. D-77: dừng chờ L1 duyệt cũng là điểm dừng (lượt con KHÔNG lồng
 # tới `approval_wait` — vd worker phục hồi lượt con chết giữa B15 — phải đánh thức cha để vòng "chờ duyệt" đi ngay).
-CHILD_STOPS = frozenset({None, "clarify_wait", "confirm_wait", "approval_wait"})
+# D-104 R2: chờ L1 xác minh dữ kiện cũng vậy (node chỉ có trong đồ thị khi `ENABLE_RISK_REVIEW` bật).
+CHILD_STOPS = frozenset({None, "clarify_wait", "confirm_wait", "approval_wait", "risk_review_wait"})
 # Worker không biết lời gọi ghi đã tới hệ thống đích hay chưa (có thể có `begun`) → cùng câu chốt với B17 bước 0 (DỪNG 3 3h,
 # h15b): L2 không được hiểu là "chưa làm". `reason_detail` giữ `execution_interrupted` (Q-3h-3).
 INTERRUPTED_NOTE = f"Thực thi bị gián đoạn (worker không chạy lại B17): {MAY_HAVE_WRITTEN}."

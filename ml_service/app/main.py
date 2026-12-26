@@ -114,13 +114,21 @@ def create_app(settings: MlSettings | None = None, loader: Loader = load_models)
     async def queued[T](
         gate: asyncio.Semaphore, request: Request, endpoint: str, fn: Callable[..., T], *args: Any
     ) -> T:
-        """D-101: chờ hàng, tới lượt mà đã quá `X-Client-Timeout` → `Abandoned` (không chạy model)."""
+        """D-101: hết ngân sách chờ hàng → `Abandoned` ngay, không chạy model. Không giới hạn thread đã bắt đầu."""
         arrived, budget = time.perf_counter(), client_timeout(request)
-        async with gate:
+        try:
+            # Deadline chỉ giới hạn acquire. Không cancel inference đang chạy hay nhả gate của request khác.
+            async with asyncio.timeout(budget):
+                await gate.acquire()
+        except TimeoutError:
+            raise Abandoned(endpoint, time.perf_counter() - arrived) from None
+        try:
             waited = time.perf_counter() - arrived
             if budget is not None and waited >= budget:
                 raise Abandoned(endpoint, waited)
             return await anyio.to_thread.run_sync(fn, *args)
+        finally:
+            gate.release()
 
     async def run[T](fn: Callable[..., T], *args: Any) -> T:
         async with limiter:

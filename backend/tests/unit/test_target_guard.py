@@ -395,7 +395,8 @@ async def test_chain_control_self_demo_sentence_r01_allow_no_question() -> None:
 @pytest.mark.asyncio
 async def test_q4_self_id_reply_no_allow_rule_never_auto_then_b15_e5(monkeypatch: pytest.MonkeyPatch) -> None:
     """Q4 (BE): cờ True + người dùng trả lời mã CỦA CHÍNH MÌNH → `requested_for` = nv001, R01 không khớp (cờ) → lớp LLM với ước lượng
-    rất thấp (0,01), có bằng chứng (không kb_gap), calibrator None → KHÔNG AUTO (strategy.py:113-117) → HITL → B15 chốt C → E5."""
+    rất thấp (0,01), có bằng chứng (không kb_gap), calibrator None → KHÔNG AUTO (strategy.py:113-117) → HITL → B15 chốt C → E5.
+    R3B (sửa có chủ ý): đường lớp LLM bản cũ chỉ còn ở EVAL_MODE; vận hành → B12 dừng, không gọi estimator."""
     n = node({"b03_classify": lambda _: Reply({"intents": [_account(BUG, {"account_type": "ad"})], "is_multi": False}),
               "b11_extract_slots": lambda _: Reply({"slots": {"target_user": "nv001"}, "off_topic": False})})  # fmt: skip
     monkeypatch.setattr(clarify_wait, "interrupt", lambda _: {"kind": "user_reply", "text": "nv001"})
@@ -412,7 +413,10 @@ async def test_q4_self_id_reply_no_allow_rule_never_auto_then_b15_e5(monkeypatch
     state = {**state, "retrieved": [chunk], "retrieval_score": 0.95, "kb_version": "a" * 64}
     est = FakeRiskEstimator(RiskEstimate(raw_prob=0.01, p_method="self_report", factors=(FactorCode.ROUTINE_LOW_RISK,),
                                          prompt_id="b14_risk_estimate", prompt_version="1", model="gia", evidence_trimmed=0))  # fmt: skip
-    state = await n.run("b12_assess", b12_assess, state, estimator=est, calibrator=None)
+    runtime = await node().run("b12_assess", b12_assess, state, estimator=est, calibrator=None)
+    assert (runtime["status"], runtime["exit_code"], runtime["escalation_reason_detail"]) == (S_ESCALATED, "E5", "llm_layer_disabled")
+    assert est.calls == []
+    state = await n.run("b12_assess", b12_assess, state, estimator=est, calibrator=None, eval_mode=True)
     risk = RiskDecision.model_validate(state["risk"])
     assert est.calls and est.calls[0][1].target_is_other is True
     assert (risk.decided_by, risk.matched_rule_id, risk.route) == ("llm", None, "HITL"), risk

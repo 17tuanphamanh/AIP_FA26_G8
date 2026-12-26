@@ -7,7 +7,7 @@ export const NPA_DEMO_MARK = "npa-demo";
 /** Trạng thái đầu: chưa ai đổi (mặc định `hybrid`), không ở chế độ đánh giá, lớp LLM CHƯA hiệu chỉnh (D-38). */
 export const initialStrategy = (): StrategyView => ({
   strategy: "hybrid",
-  selectable: ["rule_only", "hybrid", "hybrid_guarded"],
+  selectable: ["rule_only", "hybrid"],
   llm_calibrated: false,
   eval_mode: false,
   changed_by: null,
@@ -30,6 +30,14 @@ export const initialHistory = (now: number): StrategyChange[] => [
     strategy_from: "hybrid",
     strategy_to: "rule_only",
     reason: "Thử một tuần chỉ dùng luật để so khối lượng việc của L1 (minh hoạ).",
+  },
+  // Dòng cũ: phương án không còn chọn được vẫn đọc được ở lịch sử (D-104 R3).
+  {
+    changed_at: new Date(now - 20 * 86_400_000).toISOString(),
+    changed_by: `${NPA_DEMO_MARK}.quan.tm`,
+    strategy_from: "hybrid_guarded",
+    strategy_to: "hybrid",
+    reason: "Dừng thử phương án LLM xét mọi yêu cầu (minh hoạ).",
   },
 ];
 

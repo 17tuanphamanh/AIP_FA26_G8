@@ -6,6 +6,7 @@ import {
   FINAL_NOTE,
   finalNoteOf,
   HANDLING_TEXT,
+  POLICY_REJECTED_NOTE,
   POLL_PROCESSING_MS,
   POLL_WAITING_MS,
   pollDelay,
@@ -49,6 +50,15 @@ describe("trạng thái ticket (nhân viên)", () => {
     expect(finalNoteOf({ ...e0, handling: [waiting] })).toBe(HANDLING_TEXT.waiting);
     // B1 (phiên/danh tính, không mã thoát) giữ câu cũ
     expect(finalNoteOf({ final_state: "S_BLOCKED", close_reason: "invalid_credentials", exit_code: null })).toBe(FINAL_NOTE.S_BLOCKED);
+  });
+
+  it("D-104 R3: luật từ chối (rejected_by_policy) có câu riêng, không mã; người duyệt từ chối giữ câu cũ", () => {
+    expect(finalNoteOf({ final_state: "S_REJECTED", close_reason: "rejected_by_policy" })).toBe(POLICY_REJECTED_NOTE);
+    expect(POLICY_REJECTED_NOTE).not.toMatch(/không được duyệt|kỹ thuật viên|S_|_/);
+    for (const close_reason of [null, "rejected_by_approver"]) {
+      expect(finalNoteOf({ final_state: "S_REJECTED", close_reason })).toBe(FINAL_NOTE.S_REJECTED);
+    }
+    expect(finalNoteOf({ final_state: "S_ESCALATED", close_reason: "rejected_by_policy" })).toBe(FINAL_NOTE.S_ESCALATED);
   });
 
   it("t20: nhịp polling — 2 s đang xử lý, 10 s khi waiting_for ≠ null, dừng khi có final_state", () => {

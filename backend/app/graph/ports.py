@@ -26,6 +26,7 @@ from app.domain.children import ChildHandoffRow, ChildProgressRow, ChildView
 from app.domain.dedup import OpenCandidate
 from app.domain.final import FinalSummary
 from app.domain.override import DecisionTrail, OverrideRecord
+from app.domain.risk_review import NewReview, ResolveOutcome, ReviewRow, VerifyReview
 from app.domain.session_memory import FollowUpSource
 from app.tools.registry import ToolResult
 
@@ -283,6 +284,21 @@ class SecurityEvents(Protocol):
     async def record(
         self, event_type: str, *, ticket_id: str | None = None, detail: Mapping[str, Any] | None = None
     ) -> None: ...
+
+
+class RiskReviews(Protocol):
+    """`db/risk_reviews.SqlRiskReviewStore` (D-104 R2). `create` CHỈ gọi qua `effects.once("risk_review_create")`; `resolve` lặp lại được
+    (khuôn `approvals.close`)."""
+
+    async def create(self, new: NewReview, *, at: datetime) -> str: ...
+
+    async def get(self, review_id: int) -> ReviewRow | None: ...
+
+    async def resolve(self, req: VerifyReview) -> ResolveOutcome: ...
+
+    async def mark_overdue(self, now: datetime, limit: int) -> list[int]:
+        """Worker: ghi quá hạn và thả người đang nhận. Không đóng hồ sơ, không chạy đồ thị."""
+        ...
 
 
 class TicketRepo(TicketStore, Protocol):

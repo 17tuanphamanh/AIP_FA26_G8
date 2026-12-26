@@ -62,7 +62,8 @@ minh (`step="B11"`). Không `except Exception`. Chẩn đoán lại D-20: không
    (`IntentSlots.fixed_question` — `config/slots.yaml` `fixed_questions`, ghép ≤ 2 câu theo thứ tự thiếu), KHÔNG gọi LLM (`prompt` None) —
    như bước 5: output guard, `notify_user`, hạn, khoá theo lượt. Còn slot tự do → bước 4 (LLM).
 6. be-b11-khoa-slot: câu LLM viết (chỉ nhánh LLM) qua `domain/slot_text.scrub_slot_keys` TRƯỚC output guard / notify / conversation — bỏ
-   "(device_id)"… và thay khoá trơn bằng nhãn tiếng Việt, với MỌI khoá slot của `config/slots.yaml`; rỗng sau khi dọn → câu cố định.
+   "(device_id)"… và thay khoá trơn bằng nhãn tiếng Việt, với MỌI khoá slot của `config/slots.yaml`; rỗng sau khi dọn, hoặc LLM trả câu
+   chỉ có khoảng trắng / dấu câu (26/12) → câu cố định.
 Audit `detail`: tên slot thiếu, lượt hỏi, tool đã gọi, `facts` (enum/bool/int), `target_required`, `slot_keys_removed` (số đếm),
 `owner_mismatch_early`, `device_not_found` (bool) — không câu người dùng, không chữ LLM (kể cả sau Q11: `user_request`/`last_question`
 chỉ đi vào prompt, không vào audit).
@@ -345,7 +346,7 @@ def make(deps: NodeDeps) -> NodeFn:
             info["prompt"] = f"{meta.prompt_id}@{meta.prompt_version}"
             all_keys = {k for spec in deps.slots.intents.values() for k in spec.keys}
             text, removed = scrub_slot_keys(q.text, all_keys, missing[0] if missing else None)
-            if removed:
+            if text != q.text:  # đã bỏ khoá, hoặc câu LLM không có chữ/số nào → câu dự phòng (`removed` = 0)
                 q = QuestionOut(text=text)
             info["slot_keys_removed"] = removed
         info["guard"] = deps.output_guard.violation(q.text)

@@ -24,6 +24,7 @@ SIDE_EFFECT_FUNCS = frozenset({
     "escalations.create",  # B20 — qua effects.once("escalation_create") (D-18)
     "security_events.record",  # B2, clarify_wait, confirm_wait — qua effects.once("security_event") (3e, 8.2)
     "runner.submit",
+    "risk_reviews.create",  # B12 (giả; thật từ R4b) — qua effects.once("risk_review_create") (D-104 R2)
 })  # fmt: skip
 ONCE = "effects.once"
 FN_ARG_INDEX = 2  # once(state, kind, fn, ...)

@@ -6,8 +6,8 @@ tự trả mã HTTP và ghi `permission_denied`. Nhận Protocol theo cấu trú
   riêng phần này → 409 + `late_event`, TC27 — 2b-3 Q3).
 - `approval_role` (Phase 4 4c P4, TQ-9): MỘT định nghĩa "tôi quyết/xem phiếu này với vai trò gì" cho route quyết, xem phiếu, hộp
   thư — `primary` (người được giao) | `backup` (dự phòng, CHỈ sau nhắc 2 — Q-4-O) | None; luôn kèm không xung đột lợi ích.
-- `can_close_escalation` → "forbidden" (403) hoặc "unprocessable" (422: `completed` cho ca deny / E5 / E6 —
-  `domain.escalation_close.cannot_complete`, B20:303).
+- `can_close_escalation` → "forbidden" (403) hoặc "unprocessable" (422: `completed` cho ca deny / E5 / E6, trừ E5 `technical_l2` —
+  `domain.escalation_close.cannot_complete`, B20:303, D-104).
 """
 
 from dataclasses import dataclass
@@ -58,6 +58,9 @@ class EscalationLike(Protocol):
 
     @property
     def exit_code(self) -> str: ...
+
+    @property
+    def reason_detail(self) -> str | None: ...
 
 
 def can_read_ticket(p: Principal, t: TicketLike) -> bool:
@@ -123,9 +126,21 @@ def can_close_escalation(
     D-99: `tier` = cấp đang giữ ca — cấp 3 chỉ Trưởng IT đóng; luật `completed` (deny, E5/E6) giữ nguyên ở MỌI cấp (nguyên tắc 5)."""
     if not can_act_on_escalation(p, tier=tier, requester_id=requester_id):
         return "forbidden"
-    if cannot_complete(result, exit_code=e.exit_code, is_deny_case=e.is_deny_case):  # deny [Chốt] + E5/E6 (B20:303)
+    # deny [Chốt] + E5/E6 (B20:303), trừ E5 `technical_l2` (D-104 D04)
+    if cannot_complete(result, exit_code=e.exit_code, is_deny_case=e.is_deny_case, reason_detail=e.reason_detail):
         return "unprocessable"
     return "allow"
+
+
+def can_review_risk(p: Principal, *, requester_id: str | None, requested_for: str) -> bool:
+    """D-104 R2: xác minh dữ kiện cho M5 — có `risk:review`, không phải người gửi, không phải người được yêu cầu hộ. Không biết người gửi
+    → không cho (khác `can_act_on_escalation`). Có quyền này không có nghĩa là được duyệt, và ngược lại."""
+    return p.has("risk:review") and requester_id is not None and p.user_id not in (requester_id, requested_for)
+
+
+def can_take_over_review(p: Principal) -> bool:
+    """R2-c [Đề xuất rà soát]: Trưởng IT nhận lại được hồ sơ L1 đang giữ; L1 không nhận đè người khác."""
+    return p.has("risk:review") and p.has(L3_PERM)
 
 
 def can_read_audit(p: Principal, *, approver_id: str | None) -> bool:

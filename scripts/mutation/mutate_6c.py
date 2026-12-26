@@ -1,6 +1,5 @@
 """Mutation tay chặng 6C (phase6 mục 6.5, PLAN-6C TQ-12, TQ-15, TQ-16) — 2 lượt: lượt 1 (DỪNG 1) M-6C-2, 3, 4, 5, 7, 8, 9 (khởi động,
-B12 đường LLM, `audit_check`, N1, `kb_gap`) + M-6C-10, 11, 12 (Q-6C-8, 9); lượt 2 (DỪNG 2) đủ M-6C-1…14 (+ B17 D-42, B12
-`action_plan_hash`, Q-6C-10, Q-6C-12). Khuôn `mutate_6b.py`:
+B12 đường LLM, `audit_check`, N1, `kb_gap`) + M-6C-10, 11, 12 (Q-6C-8, 9); lượt 2 (DỪNG 2) đủ M-6C-1…14 (+ D-104: B17 chặn AUTO cũ, B12 chờ L1). Khuôn `mutate_6b.py`:
 mỗi đột biến áp lên file thật, chạy lệnh unit, khôi phục trong `finally`, so md5 + `git diff --stat` trước/sau. Luật N3 (`n3.py`):
 file đích còn chữ `MUTATION` → dừng; mốc xanh một lần trước khi đột biến.
 
@@ -108,30 +107,25 @@ LUOT1: list[Mutation] = [
              UT, ["test_q6c9_unknown_action_type_is_e9_estimator_not_called"]),
 ]  # fmt: skip
 
-_LLM_AUTO = ('        risk.decided_by == "llm" and risk.route == "AUTO" and state.get("action_plan_hash") == '
-             'hash_action(action)\n')  # fmt: skip
-_SET_HASH = '            llm_auto = {"action_plan_hash": hash_action(action)}  # D-42: B17 nhận AUTO do LLM chỉ khi hash khớp\n'
-_VIA_LLM = "        via_llm = not via_approval and not verdict.matched and llm_auto(state, action)  # 6C P6 (D-42)\n"
-_CALIBRATED = "        and risk.calibrated_prob is not None  # Q-6C-10\n"
+_BLOCK = '        if not approved and not (verdict.matched and verdict.decision == "allow"):  # D-104 D05: chỉ duyệt hoặc luật `allow`\n'
+_WAIT = '            state, S_ASSESSING, next_node="risk_review_wait", step="B14", event="review_requested",\n'
+_CURRENT = "            if not verdict.matched:  # R3B: phiếu duyệt chỉ có giá trị khi có LUẬT hiện hành đứng sau\n"
 
-LUOT2: list[Mutation] = [  # DỪNG 2 (B17 D-42, B12 action_plan_hash) — chạy cùng LUOT1 thành lượt 2
-    Mutation("M-6C-1 B17 nhận LLM-AUTO khi hash lệch",
-             [one(B17, _LLM_AUTO, '        risk.decided_by == "llm" and risk.route == "AUTO"  # MUTATION M-6C-1\n')],
-             UT, ["test_c10_llm_auto_condition_missing_is_e5_recheck_failed[a-hash-lech]",
-                  "test_c10_hash_of_other_action_is_e5"]),
-    Mutation("M-6C-6 B12 không đặt action_plan_hash ở ca AUTO",
-             [one(B12, _SET_HASH, "            llm_auto = {}  # MUTATION M-6C-6\n")],
-             UT, ["test_c5_calibrated_low_p_with_evidence_auto_sets_action_plan_hash",
-                  "test_c18_llm_auto_cases_continue_to_b17_and_execute"]),
-    # ---- chốt thêm sau soát bảo mật DỪNG 2 (Q-6C-10, Q-6C-12 — Tuấn Anh 14/10) ----
-    Mutation("M-6C-13 B17 via_llm bỏ vế not verdict.matched (Q-6C-12)",
-             [one(B17, _VIA_LLM, "        via_llm = not via_approval and llm_auto(state, action)  # MUTATION M-6C-13\n")],
+LUOT2: list[Mutation] = [
+    Mutation("M-6C-1 B17 tin lại AUTO cũ kể cả hash lệch",
+             [one(B17, _BLOCK, _BLOCK.replace("not approved", "not approved and not legacy_llm_auto(state)").replace("D-104", "MUTATION M-6C-1"))],
+             UT, ["test_c10_hash_of_other_action_is_e5", "test_c9_legacy_llm_auto_is_never_executed"]),
+    Mutation("M-6C-6 B12 chuyển thẳng B17 thay vì chờ L1",
+             [one(B12, _WAIT, _WAIT.replace("risk_review_wait", "b17_execute").rstrip() + "  # MUTATION M-6C-6\n")],
+             pt("backend/tests/unit/test_b12_review.py"),
+             ["test_eligible_case_calls_five_times_then_waits", "test_l2_votes_do_not_escalate"]),
+    Mutation("M-6C-13 B17 chấp nhận phiếu không còn luật",
+             [one(B17, _CURRENT, "            if False:  # MUTATION M-6C-13\n")],
+             UT, ["test_r3b_approval_without_current_rule_is_never_executed"]),
+    Mutation("M-6C-14 B17 coi mọi luật khớp là allow",
+             [one(B17, _BLOCK, "        if not approved and not verdict.matched:  # MUTATION M-6C-14\n")],
              UT, ["test_c11_llm_auto_access_full_r08_approval_required_is_e5",
-                  "test_c11_llm_auto_now_after_hours_r18_approval_required_is_e5",
-                  "test_c11_llm_auto_policy_now_approval_required_monkeypatched_is_e5"]),
-    Mutation("M-6C-14 B17 llm_auto bỏ vế calibrated_prob (Q-6C-10)",
-             [one(B17, _CALIBRATED, "        and True  # MUTATION M-6C-14\n")],
-             UT, ["test_q6c10_llm_auto_without_calibrated_prob_is_e5_not_executed"]),
+                  "test_c11_llm_auto_now_after_hours_r18_approval_required_is_e5"]),
 ]  # fmt: skip
 
 ALL = sorted(LUOT1 + LUOT2, key=lambda m: int(m.name.split()[0].rsplit("-", 1)[1]))

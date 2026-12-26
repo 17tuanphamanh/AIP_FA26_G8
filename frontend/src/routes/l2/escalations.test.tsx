@@ -17,6 +17,7 @@ import { EscalationDetailRoute } from "./EscalationDetail.tsx";
 import { EscalationQueue } from "./EscalationQueue.tsx";
 import {
   clampPage,
+  completedLock,
   DENY_BANNER,
   EMPTY_NOTE,
   EMPTY_VIEW,
@@ -309,6 +310,37 @@ describe("t30: ca deny → banner + 'Đã hoàn tất' khoá; ca thường → m
     expect(radio(COMPLETED).getAttribute("aria-disabled")).toBe("true");
     expect(radio(COMPLETED).textContent).toContain("quá hạn chờ duyệt"); // N-NGU: nhãn thay mã E6
   });
+
+  // D-104 R3: cùng luật với `cannot_complete` (backend/app/domain/escalation_close.py).
+  it("E5 technical_l2 thật → nhãn riêng, không banner cấm; chọn 'Đã hoàn tất' và đóng được", async () => {
+    const calls = stubApi([esc("E5", { escalation_id: 51, reason_detail: "technical_l2", is_deny_case: false })], () => json(200, {}));
+    renderAt("/escalations/51");
+    expect((await screen.findByTestId("detail-exit")).textContent).toContain("Cần kỹ thuật viên điều tra nguyên nhân");
+    expect(screen.queryByTestId("deny-banner")).toBeNull();
+    const completed = radio(COMPLETED);
+    expect(completed.hasAttribute("aria-disabled")).toBe(false);
+    fireEvent.click(completed);
+    fireEvent.change(screen.getByLabelText("Ghi chú đóng"), { target: { value: "Đã tìm ra nguyên nhân" } });
+    fireEvent.click(screen.getByRole("button", { name: "Đóng ca" }));
+    await screen.findByTestId("close-done");
+    expect(JSON.parse(calls.find((c) => c.method === "POST")!.body!)).toStrictEqual({ close_result: "completed", note: "Đã tìm ra nguyên nhân" });
+  });
+
+  it.each([
+    ["policy_deny cũ", { reason_detail: "policy_deny", is_deny_case: true }],
+    ["llm_high_risk", { reason_detail: "llm_high_risk", is_deny_case: true }],
+    ["recheck_failed", { reason_detail: "recheck_failed", is_deny_case: true }],
+    ["cờ deny lệch: policy_deny mà is_deny_case false", { reason_detail: "policy_deny", is_deny_case: false }],
+    ["E5 không lý do, is_deny_case false", { reason_detail: null, is_deny_case: false }],
+    ["technical_l2 mà is_deny_case true", { reason_detail: "technical_l2", is_deny_case: true }],
+  ])("E5 %s → 'Đã hoàn tất' vẫn khoá", (_name, over) => {
+    expect(completedLock(esc("E5", over))).toContain("không đủ điều kiện tự xử lý");
+  });
+
+  it("technical_l2 chỉ mở khoá cho E5: E6 mang lý do đó vẫn khoá", () => {
+    expect(completedLock(esc("E5", { reason_detail: "technical_l2", is_deny_case: false }))).toBeNull();
+    expect(completedLock(esc("E6", { reason_detail: "technical_l2" }))).toContain("quá hạn chờ duyệt");
+  });
 });
 
 // ------------------------------------------------------------------------------------------------ t31
@@ -520,6 +552,15 @@ describe("t36: handler MSW /close — kết quả theo kho minh hoạ (N-PA: 200
     const outcome = closeOutcome(store, item.escalation_id, body, "long.nh");
     expect(outcome.status).toBe(status);
     if (expected) expect(outcome.body).toStrictEqual(expected);
+  });
+
+  it("E5 technical_l2 thật + completed → 200; cùng ca mang policy_deny → 422 (D-104 R3)", () => {
+    for (const [reason, status] of [["technical_l2", 200], ["policy_deny", 422]] as const) {
+      const store = createEscalationStore(Date.now(), 10);
+      const item = store.list("open").find((i) => i.exit_code === "E5")!;
+      Object.assign(item, { reason_detail: reason, is_deny_case: false });
+      expect(closeOutcome(store, item.escalation_id, { close_result: "completed", note: "x" }, "long.nh").status).toBe(status);
+    }
   });
 
   it("200 `new_ticket_id` luôn null kể cả reopened_as_new (hợp đồng sửa lần 3); id lạ → 404 not_found", () => {

@@ -5,7 +5,7 @@ Quyền `dashboard:read:all` (như `/api/dashboard/ai`). Thứ tự lỗi: 401 �
 Cửa sổ: `resolve_window` của `api/dashboard.py` (mặc định 7 ngày, tối đa 90). Một response = một giao dịch READ ONLY.
 
 Thân: `{source, from, to, strategies, intent_mix: {<chiến lược>: {<intent>: n}}, metrics: [{key, kind, unit?, values: {<chiến lược>:
-ô | null}}], unavailable}` — `strategies` = `risk.strategy.RUNTIME_SELECTABLE` (đúng thứ tự); 17 khoá `metrics` đúng thứ tự
+ô | null}}], unavailable}` — `strategies` = `risk.strategy.COMPARED` (đúng thứ tự; gồm `hybrid_guarded` đã ngừng dùng — số cũ); 17 khoá `metrics` đúng thứ tự
 `monitor.queries.strategies.STRATEGY_METRICS`. Ô tỉ lệ `{num, den}`; ô giá trị `{value}` hoặc `{value, n}` (khoá "kèm n"). Chiến lược 0
 lá → null. Không có "điểm tổng". Định nghĩa từng ô: docstring `monitor/queries/strategies.py`.
 """
@@ -22,7 +22,7 @@ from app.auth.deps import require
 from app.auth.models import Principal
 from app.monitor.db import read_snapshot
 from app.monitor.queries.strategies import strategy_comparison
-from app.risk.strategy import RUNTIME_SELECTABLE
+from app.risk.strategy import COMPARED
 
 router = APIRouter()
 
@@ -81,7 +81,7 @@ async def dashboard_strategies(
 ) -> StrategyDashboard:
     now: datetime = request.app.state.m9_clock.now()
     frm, to = resolve_window(*raw, now=now)
-    strategies = list(RUNTIME_SELECTABLE)
+    strategies = list(COMPARED)
     async with read_snapshot(request.app.state.engines) as conn:
         got = await strategy_comparison(conn, frm, to, source=source, strategies=strategies)
     metrics: list[RatioMetric | ValueMetric] = []

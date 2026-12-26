@@ -52,7 +52,7 @@ FLOW_STEP = "L2"  # D-99: bước của người xử lý (nhận ca, chuyển c
 CLAIM_EVENT = "escalation_claimed"
 RAISE_EVENT = "escalation_raised"
 type ClaimOutcome = Literal["claimed", "not_found", "closed", "wrong_tier", "taken"]
-type RaiseOutcome = Literal["raised", "not_found", "closed", "already_raised"]
+type RaiseOutcome = Literal["raised", "not_found", "closed", "already_raised", "taken"]
 
 
 class UnknownExitCode(LookupError):
@@ -104,6 +104,7 @@ class EscalationHead:
     closed_at: datetime | None
     tier: int = 2  # D-99
     assigned_to: str | None = None
+    reason_detail: str | None = None  # D-104 R3A: phân biệt E5 `technical_l2` (đóng `completed` được) với E5 khác
 
 
 @dataclass(frozen=True)
@@ -202,6 +203,11 @@ _ORDER = (_ESC.c.priority, _ESC.c.created_at, _ESC.c.escalation_id)
 
 def _visible() -> ColumnElement[bool]:
     return or_(_TICKETS.c.is_parent.is_(False), _TICKETS.c.exit_code.is_not(None))
+
+
+def _free_or_held_by(user_id: str) -> ColumnElement[bool]:
+    """Chủ ca kiểm NGAY trong `UPDATE`: người khác nhận ca giữa lúc route đọc và lúc ghi → lệnh không khớp dòng nào."""
+    return or_(_ESC.c.assigned_to.is_(None), _ESC.c.assigned_to == user_id)
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -314,7 +320,7 @@ class SqlEscalationStore:
     async def get(self, escalation_id: int) -> EscalationHead | None:
         query = select(
             _ESC.c.escalation_id, _ESC.c.ticket_id, _ESC.c.exit_code, _ESC.c.is_deny_case, _ESC.c.closed_at, _ESC.c.tier,
-            _ESC.c.assigned_to,
+            _ESC.c.assigned_to, _ESC.c.reason_detail,
         ).where(_ESC.c.escalation_id == escalation_id)  # fmt: skip
         async with self._engine.connect() as conn:
             row = (await conn.execute(query)).first()
@@ -344,11 +350,13 @@ class SqlEscalationStore:
         return _claim_miss(cur, req.user_id, req.tier)
 
     async def raise_tier(self, req: RaiseRequest) -> RaiseOutcome:
-        """D-99 chuyển cấp 3: chỉ ca còn mở ở cấp 2; bỏ người nhận cũ (Trưởng IT nhận lại ở hàng đợi cấp 3)."""
+        """D-99 chuyển cấp 3: chỉ ca còn mở ở cấp 2, chưa ai nhận hoặc chính người chuyển đang giữ; bỏ người nhận cũ (Trưởng IT nhận lại ở
+        hàng đợi cấp 3)."""
         async with self._engine.begin() as conn:
             row = (await conn.execute(
                 _ESC.update()
-                .where(_ESC.c.escalation_id == req.escalation_id, _ESC.c.closed_at.is_(None), _ESC.c.tier == 2)
+                .where(_ESC.c.escalation_id == req.escalation_id, _ESC.c.closed_at.is_(None), _ESC.c.tier == 2,
+                       _free_or_held_by(req.raised_by))
                 .values(tier=3, raised_at=req.at, raised_by=req.raised_by, raise_target=req.target, raise_note=req.note,
                         assigned_to=None, assigned_at=None)
                 .returning(_ESC.c.ticket_id)
@@ -392,11 +400,12 @@ class SqlEscalationStore:
             )  # fmt: skip
 
     async def close(self, req: CloseRequest, *, reopen: ReopenHook | None = None) -> ClosedEscalation | None:
-        """MỘT transaction. None = ca đã đóng lúc UPDATE (thua lần đóng đồng thời) → route trả 409; không ghi gì."""
+        """MỘT transaction. None = lúc UPDATE ca đã đóng, đã đổi cấp hoặc người khác đã nhận → route trả 409; không ghi gì."""
         async with self._engine.begin() as conn:
             row = (await conn.execute(
                 _ESC.update()
-                .where(_ESC.c.escalation_id == req.escalation_id, _ESC.c.closed_at.is_(None), _ESC.c.tier == req.tier)
+                .where(_ESC.c.escalation_id == req.escalation_id, _ESC.c.closed_at.is_(None), _ESC.c.tier == req.tier,
+                       _free_or_held_by(req.closed_by))
                 .values(closed_at=req.at, close_result=req.close_result, closed_by=req.closed_by, close_note=req.close_note,
                         user_message=req.user_message, assigned_to=func.coalesce(_ESC.c.assigned_to, req.closed_by),
                         assigned_at=func.coalesce(_ESC.c.assigned_at, req.at))
@@ -446,8 +455,9 @@ def _claim_miss(cur: Any, user_id: str, tier: int) -> ClaimOutcome:
 
 
 def _raise_miss(cur: Any) -> RaiseOutcome:
+    """Lý do `raise_tier` không ghi. Ca còn mở ở cấp 2 mà UPDATE trượt → chỉ còn lý do người khác đang giữ (không có lệnh trả ca)."""
     if cur is None:
         return "not_found"
     if cur.closed_at is not None:
         return "closed"
-    return "already_raised"
+    return "already_raised" if cur.tier != 2 else "taken"

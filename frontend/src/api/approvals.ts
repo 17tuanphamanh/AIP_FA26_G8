@@ -82,13 +82,13 @@ function isRiskView(value: unknown): boolean {
   return (
     isRecord(value) &&
     oneOf(value.decided_by, ["rule", "llm"]) &&
-    oneOf(value.policy_decision, ["allow", "approval_required", "deny", null]) &&
+    oneOf(value.policy_decision, ["allow", "approval_required", "deny", "technical_l2", null]) &&
     isStringOrNull(value.matched_rule_id) &&
     isNumberOrNull(value.raw_prob) &&
     isNumberOrNull(value.calibrated_prob) &&
     oneOf(value.p_method, ["self_report", "sampling_k5", null]) &&
     oneOf(value.risk_level, ["low", "medium", "high"]) &&
-    oneOf(value.route, ["AUTO", "HITL", "ESCALATE_L2"]) &&
+    oneOf(value.route, ["AUTO", "HITL", "ESCALATE_L2", "DENY"]) &&
     isString(value.reason) &&
     (value.thresholds === null ||
       (Array.isArray(value.thresholds) && value.thresholds.length === 2 && value.thresholds.every((t) => typeof t === "number"))) &&

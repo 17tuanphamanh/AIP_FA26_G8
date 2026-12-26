@@ -81,8 +81,9 @@ def _env(scripts: dict[str, Script] | None = None, ml: FakeMlService | None = No
 
 
 # Qua B2 → đi hết B3 … B12. Harness: `nv-fake` xin gia hạn LAP-0342 (máy của nv001) lúc 07:00 ICT (ngoài giờ). Tới 3h ca này khớp
-# R18 → chờ duyệt; Phase 4 P7 (Q-4-M, G4-16): R17–R19 đòi `device_owner_is_requester` → không luật nào → E5 `llm_layer_disabled`
-# ở B13/B14. Điều test kiểm (B2 cho qua, không escalate ở B2) giữ nguyên — `_passed_b2` kiểm điểm escalate là B13/B14.
+# R18 → chờ duyệt; Phase 4 P7 (Q-4-M, G4-16): R17–R19 đòi `device_owner_is_requester` → không luật nào. D-104 R3B: vận hành không luật nào
+# khớp → B12 dừng ở E5 `llm_layer_disabled` (R3A: qua B15 rồi E5 `approval_target_unverified`).
+# Điều test kiểm (B2 cho qua, không escalate ở B2) giữ nguyên — `_passed_b2` kiểm điểm escalate là B13/B14.
 PASSED = "passed_b2"
 
 

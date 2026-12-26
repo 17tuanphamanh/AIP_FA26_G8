@@ -269,7 +269,7 @@ async def test_nodes_llm_layer_hitl_then_b15_p6_e5(monkeypatch: pytest.MonkeyPat
     state = {**state, "retrieved": [chunk], "retrieval_score": 0.95, "kb_version": "a" * 64}
     est = FakeRiskEstimator(RiskEstimate(raw_prob=0.01, p_method="self_report", factors=(FactorCode.ROUTINE_LOW_RISK,),
                                          prompt_id="b14_risk_estimate", prompt_version="1", model="gia", evidence_trimmed=0))  # fmt: skip
-    state = await n.run("b12_assess", b12_assess, state, estimator=est, calibrator=None)
+    state = await n.run("b12_assess", b12_assess, state, estimator=est, calibrator=None, eval_mode=True)  # R3B: chỉ EVAL_MODE
     risk = RiskDecision.model_validate(state["risk"])
     assert (risk.decided_by, risk.matched_rule_id, risk.route) == ("llm", None, "HITL"), risk
     state = await n.run("b15_prepare_approval", b15_prepare_approval, state)
@@ -305,7 +305,7 @@ async def test_nodes_da_b_llm_hitl_then_b15_p6_e5() -> None:
     state = {**state, "retrieved": [chunk], "retrieval_score": 0.95, "kb_version": "a" * 64}
     est = FakeRiskEstimator(RiskEstimate(raw_prob=0.01, p_method="self_report", factors=(FactorCode.ROUTINE_LOW_RISK,),
                                          prompt_id="b14_risk_estimate", prompt_version="1", model="gia", evidence_trimmed=0))  # fmt: skip
-    state = await n.run("b12_assess", b12_assess, state, estimator=est, calibrator=None)
+    state = await n.run("b12_assess", b12_assess, state, estimator=est, calibrator=None, eval_mode=True)  # R3B: chỉ EVAL_MODE
     assert RiskDecision.model_validate(state["risk"]).route == "HITL"
     state = await n.run("b15_prepare_approval", b15_prepare_approval, state)
     assert (state["exit_code"], state["escalation_reason_detail"]) == ("E5", "approval_target_unverified")

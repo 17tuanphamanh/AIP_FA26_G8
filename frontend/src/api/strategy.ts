@@ -9,9 +9,12 @@ import { queryOptions } from "@tanstack/react-query";
 import type { Client } from "./client.ts";
 import { ApiError } from "./errors.ts";
 import { api } from "./http.ts";
-import type { RuntimeStrategy, StrategyChange, StrategyHistory, StrategyIn, StrategyView } from "./types.ts";
+import type { RecordedStrategy, RuntimeStrategy, StrategyChange, StrategyHistory, StrategyIn, StrategyView } from "./types.ts";
 
-export const RUNTIME_STRATEGIES: readonly RuntimeStrategy[] = ["rule_only", "hybrid", "hybrid_guarded"];
+/** Đang áp dụng / chọn được (D-104 R3). */
+export const RUNTIME_STRATEGIES: readonly RuntimeStrategy[] = ["rule_only", "hybrid"];
+/** Đọc được ở lịch sử đổi: thêm `hybrid_guarded` của các dòng cũ. */
+export const RECORDED_STRATEGIES: readonly RecordedStrategy[] = [...RUNTIME_STRATEGIES, "hybrid_guarded"];
 /** Số dòng lịch sử xin mỗi lần (backend: 1–200, mặc định 50). */
 export const STRATEGY_HISTORY_LIMIT = 50;
 /** `reason`: 10–500 ký tự sau khi cắt khoảng trắng (đếm ký tự như `len()` của Python — theo code point). */
@@ -20,6 +23,7 @@ export const REASON_MAX = 500;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const isStrategy = (v: unknown): v is RuntimeStrategy => typeof v === "string" && (RUNTIME_STRATEGIES as readonly string[]).includes(v);
+const isRecorded = (v: unknown): v is RecordedStrategy => typeof v === "string" && (RECORDED_STRATEGIES as readonly string[]).includes(v);
 const isNullableString = (v: unknown) => v === null || typeof v === "string";
 
 /** Số ký tự (code point) của lý do sau khi cắt khoảng trắng hai đầu. */
@@ -44,8 +48,8 @@ const isChange = (v: unknown): v is StrategyChange =>
   isRecord(v) &&
   typeof v.changed_at === "string" &&
   typeof v.changed_by === "string" &&
-  isStrategy(v.strategy_from) &&
-  isStrategy(v.strategy_to) &&
+  isRecorded(v.strategy_from) &&
+  isRecorded(v.strategy_to) &&
   typeof v.reason === "string";
 
 export function parseStrategyHistory(body: unknown): StrategyHistory {

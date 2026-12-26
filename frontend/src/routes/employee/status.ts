@@ -36,6 +36,9 @@ export const FINAL_NOTE: Readonly<Record<string, string>> = {
   S_BLOCKED: "Yêu cầu này không thể xử lý tự động. Vui lòng liên hệ bộ phận IT nếu bạn vẫn cần hỗ trợ.",
 };
 
+/** D-104 R3: luật từ chối (`close_reason = rejected_by_policy`) — không người nào từ chối, nên không dùng câu "không được duyệt". */
+export const POLICY_REJECTED_NOTE = "Yêu cầu không được phép theo chính sách. Lý do nằm trong cuộc trò chuyện ở trên.";
+
 /** Kiểm thử 17/11: E0 (B2) — tin của bot đã nói "đã chuyển bộ phận IT kiểm tra… kỹ thuật viên sẽ liên hệ lại" (escalation_templates E0),
  *  câu `FINAL_NOTE.S_BLOCKED` "Vui lòng liên hệ bộ phận IT" mâu thuẫn. Câu trung tính (t19: không chữ nào gợi ý phát hiện tấn công).
  *  S_BLOCKED của B1 (phiên/danh tính, không mã thoát, không chuyển IT) giữ câu cũ. */
@@ -83,6 +86,7 @@ export function finalNoteOf(
   if (last) return handlingText(last);
   if (state === "S_ESCALATED" && view.close_reason != null && L2_CLOSE_REASONS.has(view.close_reason)) return L2_CLOSED_NOTE;
   if (e0) return BLOCKED_E0_NOTE;
+  if (state === "S_REJECTED" && view.close_reason === "rejected_by_policy") return POLICY_REJECTED_NOTE;
   return ownEntry(FINAL_NOTE, state, statusLabel(state));
 }
 

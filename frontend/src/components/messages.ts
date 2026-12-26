@@ -39,6 +39,27 @@ export function stripSourcesBlock(text: string, sources: readonly Source[]): str
   return text.endsWith(`\n\n${block}`) ? text.slice(0, -(block.length + 2)) : text;
 }
 
+// Tin từ chối của người duyệt là MẪU CỐ ĐỊNH, không LLM (backend/app/domain/messages.py `rejection_text`):
+// "Yêu cầu … chưa được duyệt. Lý do: {nhãn}." + " Ghi chú của người duyệt: {ghi chú đã che}" — API chỉ trả một chuỗi phẳng.
+export const NOTE_LABEL = "Ghi chú của người duyệt:";
+const NOTE_SEP = ` ${NOTE_LABEL} `;
+const REJECTION_START = "Yêu cầu ";
+const REASON_SEP = " chưa được duyệt. Lý do: ";
+
+/** Tách ghi chú để TRÌNH BÀY (không suy ra quyết định) — chỉ gọi với `kind === "rejection"`. Cắt ở dấu phân cách ĐẦU TIÊN: phần
+ *  trước do mẫu sinh, nên ghi chú tự chứa dấu đó vẫn nguyên vẹn. Không ghi chú / ghi chú trắng / phần đầu lệch mẫu → `null`
+ *  (nơi gọi hiện nguyên tin như cũ). */
+export function splitRejectionNote(text: string): { head: string; note: string } | null {
+  const at = text.indexOf(NOTE_SEP);
+  if (at < 0) return null;
+  const head = text.slice(0, at);
+  const note = text.slice(at + NOTE_SEP.length);
+  const reasonAt = head.indexOf(REASON_SEP);
+  if (!head.startsWith(REJECTION_START) || reasonAt < 0 || !note.trim()) return null;
+  const reason = head.slice(reasonAt + REASON_SEP.length); // đúng một câu: "không đủ thẩm quyền."
+  return reason.length > 1 && reason.indexOf(".") === reason.length - 1 ? { head, note } : null;
+}
+
 const ITEM_KINDS: ReadonlySet<string> = new Set<DigestItemKind>(["result", "question", "rejection", "escalation"]);
 const NEEDS: ReadonlySet<string> = new Set<DigestNeeds>(["confirm", "answer", "none"]);
 const isIndex = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1;

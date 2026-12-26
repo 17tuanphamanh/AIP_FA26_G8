@@ -19,6 +19,7 @@ import { ChatRoute } from "./routes/employee/ChatPage.tsx";
 import { sessionTickets } from "./routes/employee/sessionTickets.ts";
 import { ApprovalDetailRoute } from "./routes/l1/ApprovalDetail.tsx";
 import { ApprovalQueue } from "./routes/l1/ApprovalQueue.tsx";
+import { RiskReviews } from "./routes/l1/RiskReviews.tsx";
 import { TicketOverrideRoute } from "./routes/l1/TicketOverride.tsx";
 import { EscalationDetailRoute } from "./routes/l2/EscalationDetail.tsx";
 import { EscalationQueue } from "./routes/l2/EscalationQueue.tsx";
@@ -209,6 +210,7 @@ const router = createBrowserRouter([
       ...chatRoutes,
       ...escalationRoutes,
       ...escalationL3Routes,
+      { path: "risk-reviews", element: <RequirePerm perm="risk:review"><RiskReviews /></RequirePerm> },
       ...approvalRoutes,
       ...managerRoutes,
       ...traceRoutes,

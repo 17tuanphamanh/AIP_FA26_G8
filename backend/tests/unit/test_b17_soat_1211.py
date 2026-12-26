@@ -27,7 +27,7 @@ from tests.unit.test_b17_llm_auto import (
     IN_HOURS,
     ME,
     Env,
-    _access_grant,
+    _access_full,
     _approved,
     _assert_e5_recheck_zero_writes,
     _assert_executed,
@@ -126,6 +126,8 @@ async def test_n2_old_escalation_outside_window_does_not_block() -> None:
 
 
 async def _approved_state(env: Env, action: Action) -> dict[str, Any]:
+    """Phiếu đã duyệt. R3B (sửa có chủ ý): các ca N1 dùng `_access_full` (R08 `approval_required`) — phiếu không có luật hiện hành đứng sau
+    dừng trước bước [3c]."""
     state = _base_state(action, other=False, status=S_EXECUTING)
     a_id = await _approved(env, action)
     state.update(approval_id=a_id, approval_result="approved", action_plan_hash=hash_action(action))
@@ -138,7 +140,7 @@ async def _approved_state(env: Env, action: Action) -> dict[str, Any]:
 async def test_n1_fact_changed_while_waiting_approval_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bản chụp `resource_sensitivity=low` lúc duyệt; đọc lại thấy `high` → không cấp, 0 lời gọi ghi."""
     env = Env(IN_HOURS)
-    action = _access_grant()
+    action = _access_full()
     reads: list[list[tuple[str, dict[str, str]]]] = []
 
     def calls(state: Any, requester_id: str) -> list[tuple[str, dict[str, str]]]:
@@ -161,7 +163,7 @@ async def test_n1_fact_changed_while_waiting_approval_blocks(monkeypatch: pytest
 async def test_n1_unwatched_fact_change_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
     """Chỉ so fact luật dùng (+ `cert_status`) — fact khác (số ngày còn hạn, lần kết nối cuối) đổi theo thời gian không chặn."""
     env = Env(IN_HOURS)
-    action = _access_grant()
+    action = _access_full()
     monkeypatch.setattr(b17_execute, "fact_recheck_calls", lambda state, rid: [("ad_get_user", {"user_id": rid})])
     monkeypatch.setattr(b17_execute, "fresh_facts", lambda state, results, rid: {**action.facts, "last_connection_ok": False})
     _assert_executed(env, await env.b17(await _approved_state(env, action)), action)
@@ -172,7 +174,7 @@ async def test_n1_unwatched_fact_change_is_ignored(monkeypatch: pytest.MonkeyPat
 
 async def test_n1_same_facts_after_approval_executes(monkeypatch: pytest.MonkeyPatch) -> None:
     env = Env(IN_HOURS)
-    action = _access_grant()
+    action = _access_full()
     monkeypatch.setattr(b17_execute, "fact_recheck_calls", lambda state, rid: [("ad_get_user", {"user_id": rid})])
     monkeypatch.setattr(b17_execute, "fresh_facts", lambda state, results, rid: dict(action.facts))
     _assert_executed(env, await env.b17(await _approved_state(env, action)), action)

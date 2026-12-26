@@ -54,7 +54,7 @@ const tokenBody = (token: string) => json(200, { access_token: token, token_type
 
 const VIEW: StrategyView = {
   strategy: "hybrid",
-  selectable: ["rule_only", "hybrid", "hybrid_guarded"],
+  selectable: ["rule_only", "hybrid"],
   llm_calibrated: false,
   eval_mode: false,
   changed_by: null,
@@ -169,21 +169,16 @@ async function choose(key: string, reason: string) {
 
 // ------------------------------------------------------------------------------------------------ t157
 
-describe("t157: khối 'Cách xử lý của hệ thống' — 3 lựa chọn đúng tên D-67 + mô tả trung tính; đang áp dụng; null → '—'", () => {
-  it("radiogroup 3 lựa chọn đúng thứ tự, tên, mô tả; lựa chọn hiện tại aria-checked; dữ liệu đổi null → '—'", async () => {
+describe("t157: khối 'Cách xử lý của hệ thống' — 2 lựa chọn (D-104 R3) đúng tên D-67 + mô tả trung tính; đang áp dụng; null → '—'", () => {
+  it("radiogroup 2 lựa chọn đúng thứ tự, tên, mô tả; lựa chọn hiện tại aria-checked; dữ liệu đổi null → '—'", async () => {
     renderPolicy();
     await screen.findByTestId("strategy-current");
     expect(screen.getByRole("radiogroup", { name: "Cách xử lý của hệ thống" })).toBeTruthy();
-    expect(options().map((o) => o.dataset.key)).toStrictEqual(["rule_only", "hybrid", "hybrid_guarded"]);
-    expect(STRATEGY_OPTIONS.map((o) => o.title)).toStrictEqual([
-      "Chỉ dùng luật",
-      "Kết hợp luật và LLM (mặc định)",
-      "LLM xét mọi yêu cầu, luật làm lớp chặn cuối",
-    ]);
+    expect(options().map((o) => o.dataset.key)).toStrictEqual(["rule_only", "hybrid"]);
+    expect(STRATEGY_OPTIONS.map((o) => o.title)).toStrictEqual(["Chỉ dùng luật", "Kết hợp luật và LLM (mặc định)"]);
     expect(STRATEGY_OPTIONS.map((o) => o.desc)).toStrictEqual([
-      "Bảng luật quyết định; yêu cầu không khớp luật nào được chuyển người duyệt.",
-      "Có luật khớp thì luật quyết định; không khớp luật nào thì LLM ước lượng.",
-      "Luật cần duyệt hoặc cấm được giữ nguyên; các yêu cầu còn lại LLM xét thêm và chỉ có thể nâng mức cần người. Khi lớp AI không phản hồi, các việc luật cho tự làm sẽ chuyển kỹ thuật viên L2.",
+      "Bảng luật quyết định; yêu cầu không khớp luật nào cần người xử lý.",
+      "Có luật khớp thì luật quyết định; không khớp luật nào thì cần người xử lý, LLM không tự cho thực hiện.",
     ]);
     for (const o of STRATEGY_OPTIONS) expect(option(o.key).textContent).toContain(o.desc);
     expect(option("hybrid").getAttribute("aria-checked")).toBe("true");
@@ -216,30 +211,44 @@ describe("t157: khối 'Cách xử lý của hệ thống' — 3 lựa chọn đ
 
 describe("t158: lựa chọn không có trong `selectable` → hiện nhưng không chọn được (aria-disabled + lý do)", () => {
   it("bấm / Enter không chọn; không có ô lý do; lựa chọn khác vẫn chọn được", async () => {
-    renderPolicy({ view: { ...VIEW, selectable: ["rule_only", "hybrid"] } });
+    renderPolicy({ view: { ...VIEW, strategy: "rule_only", selectable: ["rule_only"] } });
     await screen.findByTestId("strategy-current");
-    const guarded = option("hybrid_guarded");
-    expect(guarded.getAttribute("aria-disabled")).toBe("true");
-    expect(guarded.hasAttribute("disabled")).toBe(false);
-    expect(within(guarded).getByTestId("strategy-not-selectable").textContent).toBe(NOT_SELECTABLE_TEXT);
-    fireEvent.click(guarded);
-    fireEvent.keyDown(guarded, { key: "Enter" });
-    expect(guarded.getAttribute("aria-checked")).toBe("false");
+    const refused = option("hybrid");
+    expect(refused.getAttribute("aria-disabled")).toBe("true");
+    expect(refused.hasAttribute("disabled")).toBe(false);
+    expect(within(refused).getByTestId("strategy-not-selectable").textContent).toBe(NOT_SELECTABLE_TEXT);
+    fireEvent.click(refused);
+    fireEvent.keyDown(refused, { key: "Enter" });
+    expect(refused.getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByTestId("strategy-apply")).toBeNull();
+    cleanup();
+
+    renderPolicy();
+    await screen.findByTestId("strategy-current");
     expect(option("rule_only").getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(option("rule_only"));
     expect(option("rule_only").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByTestId("strategy-apply")).toBeTruthy();
   });
+
+  it("D-104 R3: hybrid_guarded không phải lựa chọn, nhưng lịch sử cũ vẫn hiện đúng tên", async () => {
+    const old: StrategyChange = { ...HISTORY[0]!, strategy_from: "hybrid_guarded", strategy_to: "hybrid" };
+    renderPolicy({ history: { items: [old], truncated: false } });
+    const row = await screen.findByTestId("strategy-history-row");
+    expect(row.querySelectorAll("td")[2]!.textContent).toBe("LLM xét mọi yêu cầu, luật làm lớp chặn cuối → Kết hợp luật và LLM (mặc định)");
+    await screen.findByTestId("strategy-current");
+    expect(option("hybrid_guarded")).toBeUndefined();
+    expect(STRATEGY_OPTIONS.some((o) => (o.key as string) === "hybrid_guarded")).toBe(false);
+  });
 });
 
 // ------------------------------------------------------------------------------------------------ t159
 
-describe("t159: nhãn 'Lớp AI chưa hiệu chỉnh: không tự xử lý' cạnh hybrid + hybrid_guarded khi llm_calibrated false HOẶC thiếu khoá", () => {
+describe("t159: nhãn 'Lớp AI chưa hiệu chỉnh: không tự xử lý' cạnh hybrid khi llm_calibrated false HOẶC thiếu khoá", () => {
   const tagged = () => options().filter((o) => within(o).queryByTestId("strategy-uncalibrated")).map((o) => o.dataset.key);
   it.each([
-    ["false", { ...VIEW, llm_calibrated: false }, ["hybrid", "hybrid_guarded"]],
-    ["thiếu khoá", without(VIEW, "llm_calibrated"), ["hybrid", "hybrid_guarded"]],
+    ["false", { ...VIEW, llm_calibrated: false }, ["hybrid"]],
+    ["thiếu khoá", without(VIEW, "llm_calibrated"), ["hybrid"]],
     ["true", { ...VIEW, llm_calibrated: true }, []],
   ])("llm_calibrated %s", async (_n, view, expected) => {
     renderPolicy({ view });
@@ -292,7 +301,7 @@ describe("t161: đổi → ô lý do bắt buộc 10–500 ký tự sau cắt tr
   it("lý do 501 ký tự → lỗi, 0 PUT", async () => {
     const { calls } = renderPolicy();
     await screen.findByTestId("strategy-current");
-    await choose("hybrid_guarded", "a".repeat(501));
+    await choose("rule_only", "a".repeat(501));
     expect(screen.getByTestId("strategy-reason-error").textContent).toBe("Lý do tối đa 500 ký tự (hiện có 501).");
     await tick();
     expect(puts(calls)).toHaveLength(0);

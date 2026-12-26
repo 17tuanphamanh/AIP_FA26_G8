@@ -97,7 +97,10 @@ def _log4(sql: Sql, ticket_id: str, strategy: str) -> dict[str, Any]:
     if len({r["route"] for r in rows}) > 1:
         raise ValueError("điểm log 4: nhiều dòng với route khác nhau (một lá chỉ qua b12_assess một lần)")
     first = rows[0]
-    return {"route": first["route"], **{k: first[k] for k in RISK}, "kb_gap": _kb_gap(first)}
+    # D-104 R3A: hợp đồng v1.1 (gold lẫn predictions) chỉ có 3 tuyến; mọi lượt đo trước R3A ghi ca luật cấm là `ESCALATE_L2` → giữ cách ghi đó
+    # để số mới so được với số cũ. Hệ thống thật kết thúc ca này ở `S_REJECTED` (xem `final_state`), không sang L2.
+    route = "ESCALATE_L2" if first["route"] == "DENY" else first["route"]
+    return {"route": route, **{k: first[k] for k in RISK}, "kb_gap": _kb_gap(first)}
 
 
 def _clarification_turns(sql: Sql, ticket_id: str) -> int:

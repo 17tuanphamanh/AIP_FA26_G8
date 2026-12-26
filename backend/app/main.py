@@ -56,6 +56,8 @@ from app.api.limits import BodyLimitMiddleware, NulGuardMiddleware
 from app.api.llm_status import router as llm_status_router
 from app.api.notifications import router as notifications_router
 from app.api.policy import router as policy_router
+from app.api.risk_reviews import RiskReviewStore
+from app.api.risk_reviews import router as risk_reviews_router
 from app.api.strategy import router as strategy_router
 from app.api.tickets import router as tickets_router
 from app.api.trace import SqlTraceSource, TraceSource
@@ -87,12 +89,19 @@ from app.db.rate_limits import (
     SqlRateGate,
     loose_rate_vars,
 )
+from app.db.risk_reviews import SqlRiskReviewStore
 from app.db.session import Engines, create_engines, ping
 from app.executor.plan_executor import PlanExecutor
 from app.executor.txlog import SqlTxLog
 from app.executor.wiring import build_write_registry
 from app.graph.ports import IdentityReads, ToolCaller
-from app.graph.wiring import Runtime, fake_approver, fake_scenario, open_runtime
+from app.graph.wiring import (
+    Runtime,
+    fake_approver,
+    fake_scenario,
+    open_runtime,
+    risk_review_enabled,
+)
 from app.guard.patterns import check_guard
 from app.guard.privacy import PrivacyGuard, guard_from_settings
 from app.llm.config import (  # M9 (A4): đọc cấu hình, KHÔNG gọi provider
@@ -354,6 +363,7 @@ def create_app(
     strategy: StrategyStore | None = None,
     hours_mode: HoursModeStore | None = None,
     identity_reads: IdentityReads | None = None,
+    risk_reviews: RiskReviewStore | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     clock = clock or SystemClock()
@@ -361,6 +371,7 @@ def create_app(
     guard = guard or _default_guard(settings)  # PRIVACY_GUARD=none ngoài dev/test → RuntimeError, không dựng app
     fake_approver(settings)  # như trên cho FAKE_APPROVER_ID (worker kiểm lại trong open_runtime)
     fake_scenario(settings)  # như trên cho FAKE_SCENARIO / FAKE_NODE_DELAY (2b-4)
+    risk_review_enabled(settings)  # như trên cho ENABLE_RISK_REVIEW (D-104 R2)
     if runtime is None:  # runtime thật gọi ml-service: thiếu ML_SERVICE_TOKEN → không dựng app (3-Q21)
         settings.require_ml_token()
         check_llm(settings)  # như trên: LLM_BACKEND thiếu/sai, scripted ngoài dev/test, model thiếu giá (3-Q26)
@@ -377,6 +388,7 @@ def create_app(
             stack.push_async_callback(engines.dispose)
             app.state.engines = engines
             app.state.escalations = escalations or SqlEscalationStore(engines.main)
+            app.state.risk_reviews = risk_reviews or SqlRiskReviewStore(engines.main)  # cờ tắt → route trả 404 trước khi dùng
             app.state.events_feed = events_feed or SqlAuditFeed(engines.main)  # SSE tiến trình ticket (api/events.py)
             app.state.trace = trace or SqlTraceSource(engines.main)  # nhật ký quyết định (chỉ SELECT)
             app.state.notifications = notifications or SqlNotificationSource(engines.main)  # GET /api/me/notifications (chỉ SELECT)
@@ -472,6 +484,7 @@ def create_app(
     app.include_router(events_router)  # GET /api/tickets/{id}/events (SSE; ENABLE_SSE=false → 404)
     app.include_router(approvals_router)
     app.include_router(escalations_router)
+    app.include_router(risk_reviews_router)  # D-104 R2: L1 xác minh dữ kiện (ENABLE_RISK_REVIEW=false → 404)
     app.include_router(trace_router)  # GET /api/tickets/{id}/trace (chỉ đọc)
     app.include_router(notifications_router)  # GET /api/me/notifications (chỉ đọc, ticket của chính người gọi)
     return app

@@ -326,9 +326,10 @@ export const OVERRIDE_NOTE_INVALID = "Ghi chú không hợp lệ hoặc trống 
 export const OVERRIDE_FORBIDDEN = "Bạn không được ghi đè yêu cầu này (không có quyền, hoặc đây là yêu cầu do chính bạn gửi).";
 export const OVERRIDE_NOT_FOUND = "Không tìm thấy yêu cầu hoặc bạn không được xem yêu cầu này.";
 
-/** Nhãn của một quyết định ghi đè (như hộp chọn); giá trị lạ / thiếu → null — không đoán. */
+/** Nhãn của quyết định gốc / ghi đè (như hộp chọn); `DENY` chỉ có ở quyết định gốc (D-104 R3) nên không nằm trong hộp chọn. Giá trị
+ *  lạ / thiếu → null — không đoán. */
 export const overrideDecisionLabel = (value: unknown): string | null =>
-  OVERRIDE_OPTIONS.find((option) => option.value === value)?.title ?? null;
+  value === "DENY" ? HUONG_XU_LY.DENY! : OVERRIDE_OPTIONS.find((option) => option.value === value)?.title ?? null;
 
 /** 422 `invalid_request` vì ghi chú (thiếu khi "Khác", quá dài, hoặc rỗng sau khi che). Backend trả `note`; `errors.ts` đã
  *  bỏ tiền tố `body.` — nhận cả hai cho chắc. */

@@ -5,8 +5,11 @@ escalate) và M9 `override_count`. Ghi đè KHÔNG đổi kết quả ticket: m�
 checkpoint, lượt, executor.
 
 - `original_decision` do SERVER suy từ audit (P3, PLAN-4d TQ-3): dòng `B13/B14 risk_decided` mới nhất → `detail.route`
-  (`AUTO`/`HITL`/`ESCALATE_L2` → `L2`); dòng đó thiếu `detail.route` (node giả gate2) → cột `policy_decision`; không có
+  (`AUTO`/`HITL`/`ESCALATE_L2` → `L2`/`DENY`); dòng đó thiếu `detail.route` (node giả gate2) → cột `policy_decision`; không có
   `risk_decided` mà có `B10 deflected_info_only` → `ANSWER`; còn lại → `L2`.
+- `DENY` (D-104 R3A, tên TẠM trên nhánh): luật cấm, ticket kết thúc `S_REJECTED`. Chỉ có ở `original_decision` — KHÔNG phải lựa chọn ghi đè
+  (vẫn 4 giá trị P2). Ghi đè một ca bị từ chối chỉ là một dòng nhận xét: không mở lại ticket, không tạo phiếu duyệt, không cấp quyền thực
+  thi. Ca cấm CŨ ghi route `ESCALATE_L2` vẫn suy ra `L2` như trước.
 - `override_key` = sha256("override:" + ticket_id + ":" + overrider_id) — mỗi người ghi đè một ticket tối đa MỘT lần (P4).
 """
 
@@ -16,7 +19,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal
 
-type Decision = Literal["AUTO", "HITL", "L2", "ANSWER"]
+type Decision = Literal["AUTO", "HITL", "L2", "ANSWER"]  # lựa chọn của người ghi đè (P2)
+type OriginalDecision = Literal["AUTO", "HITL", "L2", "ANSWER", "DENY"]  # quyết định gốc server suy — thêm ca luật cấm
 type OverrideReason = Literal[
     "too_risky_for_auto", "approval_unnecessary", "should_not_escalate", "wrong_answer", "policy_gap", "other",
 ]  # fmt: skip
@@ -24,9 +28,9 @@ type OverrideReason = Literal[
 OVERRIDE_STEP: Final = "OVERRIDE"
 OVERRIDE_EVENT: Final = "override_recorded"
 # `RiskDecision.route` (b12_assess `_ROUTE`) → quyết định ghi đè; route lạ → "L2" (còn lại → L2, P3)
-_BY_ROUTE: Final[Mapping[str, Decision]] = {"AUTO": "AUTO", "HITL": "HITL", "ESCALATE_L2": "L2"}
+_BY_ROUTE: Final[Mapping[str, OriginalDecision]] = {"AUTO": "AUTO", "HITL": "HITL", "ESCALATE_L2": "L2", "DENY": "DENY"}
 # Node giả B12 (gate2) không ghi `detail.route` — suy từ cột `policy_decision` (TQ-3)
-_BY_POLICY: Final[Mapping[str, Decision]] = {"allow": "AUTO", "approval_required": "HITL"}
+_BY_POLICY: Final[Mapping[str, OriginalDecision]] ={"allow": "AUTO", "approval_required": "HITL"}
 
 
 @dataclass(frozen=True)
@@ -40,7 +44,7 @@ class DecisionTrail:
     deflected: bool
 
 
-def original_decision(trail: DecisionTrail) -> Decision:
+def original_decision(trail: DecisionTrail) -> OriginalDecision:
     if trail.has_risk_decided:
         if trail.risk_route is not None:
             return _BY_ROUTE.get(trail.risk_route, "L2")
@@ -56,7 +60,7 @@ def override_key(ticket_id: str, overrider_id: str) -> str:
 class OverrideRecord:
     ticket_id: str
     overrider_id: str
-    original_decision: Decision
+    original_decision: OriginalDecision
     override_decision: Decision
     reason_code: OverrideReason
     note: str | None  # ĐÃ qua privacy guard L1 (route)

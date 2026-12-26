@@ -76,7 +76,12 @@ def test_every_permission_belongs_to_the_matrix_or_p6() -> None:
         "dashboard:read:all", "audit:read:own", "audit:read:all", "policy:read", "policy:edit",
         "kb:edit", "alert:read", "llm_status:read",
         "escalation:handle:l3",  # D-99 (TA chốt 17/11): Trưởng bộ phận IT nhận ca L2 chuyển lên
+        "risk:review",  # D-104 (nhánh M5 rework, 25/12): L1 xác minh dữ kiện — KHÔNG phải quyền duyệt
     }  # fmt: skip
+
+
+def test_d104_risk_review_is_l1_and_manager_only() -> None:
+    assert {r for r, perms in PERMS.items() if "risk:review" in perms} == {"l1", "manager"}
 
 
 def test_d99_only_manager_handles_tier3_and_manager_not_tier2() -> None:

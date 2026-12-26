@@ -28,6 +28,7 @@ type RuleType = { label: string; tone: string };
 const RULE_TYPE: Record<string, RuleType> = {
   allow: { label: "Cho phép", tone: "text-ink-2" },
   approval_required: { label: "Cần duyệt", tone: "font-semibold text-orange-ink" },
+  technical_l2: { label: "Chuyển kỹ thuật viên điều tra", tone: "font-semibold text-ink-2" },
   deny: { label: "Cấm", tone: "font-semibold text-danger" },
 };
 

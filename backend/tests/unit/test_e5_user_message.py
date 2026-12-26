@@ -33,6 +33,7 @@ DP = {
 E5_REASONS = frozenset({
     "llm_high_risk", "policy_deny", "approval_target_unverified", "llm_layer_disabled", "no_valid_approver",
     "approver_no_longer_valid", "person_no_longer_valid", "action_plan_changed_since_approval", "recheck_failed",
+    "technical_l2",  # D-104 R3A (`policy_deny` nay chỉ còn ở dòng cũ)
 })  # fmt: skip
 E0_TEXT = TEMPLATES.of("E0").user_message  # D-98: câu E0 nêu lý do chung — nguyên văn ghim ở test_messages_scope.py
 

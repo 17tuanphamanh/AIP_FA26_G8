@@ -44,6 +44,7 @@ class A:
 class E:
     is_deny_case: bool
     exit_code: str = "E1"
+    reason_detail: str | None = None  # D-104 R3A: `EscalationLike` thêm trường này
 
 
 def _for(user_id: str) -> Action:
@@ -114,6 +115,10 @@ def test_can_close_escalation() -> None:
         assert can_close_escalation(_p("l2_01", "l2"), E(False, code), "completed", requester_id="nv001") == "unprocessable"
         assert can_close_escalation(_p("l2_01", "l2"), E(False, code), "confirmed_denial", requester_id="nv001") == "allow"
         assert can_close_escalation(_p("l2_01", "l2"), E(False, code), "reopened_as_new", requester_id="nv001") == "allow"
+    # D-104 R3A: CHỈ E5 `technical_l2` không phải ca cấm mới đóng `completed` được
+    assert can_close_escalation(_p("l2_01", "l2"), E(False, "E5", "technical_l2"), "completed", requester_id="nv001") == "allow"
+    for e in (E(True, "E5", "technical_l2"), E(True, "E5", "policy_deny"), E(False, "E5", "policy_deny"), E(False, "E6", "technical_l2")):
+        assert can_close_escalation(_p("l2_01", "l2"), e, "completed", requester_id="nv001") == "unprocessable", e
     # Q5a (soát 12/11, F4): người xử lý là chính người gửi ticket → forbidden (kể cả kết quả hợp lệ)
     assert can_close_escalation(_p("l2_01", "l2"), E(False), "completed", requester_id="l2_01") == "forbidden"
     assert can_close_escalation(_p("l1_01", "l1"), E(True), "confirmed_denial", requester_id="l1_01") == "forbidden"

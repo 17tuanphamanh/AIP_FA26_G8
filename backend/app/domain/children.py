@@ -54,6 +54,7 @@ class ChildView:
     final_state: str | None
     pending: tuple[Notice, ...] = ()
     awaiting_approval: bool = False  # Q6: phiếu duyệt `pending` VÀ không còn lượt mở (DB — D-17)
+    awaiting_review: bool = False  # D-104 R2: hồ sơ L1 xác minh đang mở VÀ không còn lượt mở
 
 
 def child_id(parent_id: str, index: int) -> str:
@@ -74,8 +75,9 @@ def child_index(cid: str) -> int:
 
 def stopped(view: ChildView) -> bool:
     """Con đã dừng: kết thúc, có notice chưa gửi `needs ≠ none`, HOẶC đang chờ L1 duyệt (D-77 — ý chờ duyệt không giữ câu hỏi của
-    ý khác)."""
-    return view.final_state is not None or view.awaiting_approval or any(n.needs != "none" for n in view.pending)
+    ý khác) hoặc chờ L1 xác minh (D-104 R2, cùng lý do)."""
+    waiting_l1 = view.awaiting_approval or view.awaiting_review
+    return view.final_state is not None or waiting_l1 or any(n.needs != "none" for n in view.pending)
 
 
 def round_ready(view: Sequence[ChildView]) -> bool:
@@ -178,17 +180,20 @@ class ChildHandoffRow:
     executed: bool
     pending_approval: bool
     needs: NoticeNeeds | None
+    pending_review: bool = False  # D-104 R2: hồ sơ L1 xác minh đang mở
 
 
 def child_handoff_code(row: ChildHandoffRow) -> str:
-    """Mã trạng thái (CHỈ mã — không chữ người dùng): `not_started` | `closed:<final_state>` | `pending_approval` | `awaiting_confirm` |
-    `awaiting_answer` | `processing`; thêm `+executed` khi B17 đã bắt đầu lệnh ghi (L2 tự kiểm hệ thống đích trước khi làm tay)."""
+    """Mã trạng thái (CHỈ mã — không chữ người dùng): `not_started` | `closed:<final_state>` | `pending_approval` | `pending_review` |
+    `awaiting_confirm` | `awaiting_answer` | `processing`; thêm `+executed` khi B17 đã bắt đầu lệnh ghi (L2 tự kiểm hệ thống đích trước khi làm tay)."""
     if not row.started:
         code = "not_started"
     elif row.final_state is not None:
         code = f"closed:{row.final_state}"
     elif row.pending_approval:
         code = "pending_approval"
+    elif row.pending_review:
+        code = "pending_review"
     elif row.needs in ("confirm", "answer"):
         code = f"awaiting_{row.needs}"
     else:

@@ -3,13 +3,15 @@
 - Chỉ đọc qua `AsyncConnection` của engine `app_monitor`, qua `v_leaf` (cột `strategy`, `source` — migration 0013). Cửa sổ `[frm, to)`
   theo `created_at` của lá; CHỈ lá đã kết thúc (`final_state IS NOT NULL`) — khuôn `business.py`. Lọc `source` (real/sim) và
   `strategy = ANY(:strategies)` — ticket `strategy` NULL (trước D-67), `llm_only`, `full_auto` KHÔNG vào bảng. Danh sách chiến lược do
-  route truyền (`risk.strategy.RUNTIME_SELECTABLE`; monitor không import `risk` — hợp đồng import 2).
+  route truyền (`risk.strategy.COMPARED`; monitor không import `risk` — hợp đồng import 2).
 - Trả SỐ ĐẾM kèm mẫu số (`{num, den}`) hoặc giá trị kèm `n` — không "điểm tổng". Chiến lược 0 lá → `None` ở mọi chỉ số (route trả null).
 - Định nghĩa (mỗi lá một dòng `per`, rồi gộp theo chiến lược):
   * `auto_rate` — lá TỰ XỬ LÝ = ĐÚNG định nghĩa `business.automation_rate`: `S_RESOLVED` ∧ không dòng `approvals` ∧ không dòng
     `escalations` (gồm ca chỉ trả lời — deflected). Mẫu = số lá.
   * `hitl_rate`, `l2_rate` — `detail.route` của dòng `audit_logs` step `B13/B14` MỚI NHẤT của lá (`created_at`, `log_id` giảm dần;
-    gồm cả `llm_layer_disabled` — route ESCALATE_L2) = `HITL` / `ESCALATE_L2`. Mẫu = số lá.
+    gồm cả `llm_layer_disabled` — route ESCALATE_L2) = `HITL` / `ESCALATE_L2`. Mẫu = số lá. Từ D-104 (R3A) ca luật cấm ghi route `DENY`
+    và kết thúc `S_REJECTED`: vẫn nằm trong mẫu, KHÔNG tính vào `l2_rate` (ca cấm trước đó ghi `ESCALATE_L2` thì vẫn tính) — số trước
+    và sau mốc này không so thẳng được. Chưa có chỉ số riêng cho ca cấm (17 khoá là hợp đồng đã chốt).
   * `confirmed_rate`, `no_response_rate`, `unresolved_rate` — lá có dòng B19 `user_confirmed` / `auto_closed_no_response_48h` /
     `user_reported_unresolved`; mẫu = số lá có ít nhất một trong 3 sự kiện.
   * `l1_reject_rate` — phiếu `rejected` / phiếu `approved + rejected` (đếm PHIẾU `approvals` của lá).

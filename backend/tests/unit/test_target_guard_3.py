@@ -451,15 +451,15 @@ async def test_clarify_vpn_reply(monkeypatch: pytest.MonkeyPatch, reply: str, fl
 )  # fmt: skip
 async def test_net_other_device_no_flag_no_allow_rule_no_exec(intent: str, text: str, slots: dict[str, str], action: str) -> None:
     """Mã máy NGƯỜI KHÁC có trong slot, câu không cụm → KHÔNG cờ. Lưới: fact chủ máy (tool) False → `build_ctx.target_is_other` → không
-    luật allow nào khớp (R11/R16/R20 đòi False) → không tự làm; 0 phiếu, 0 lần thực hiện. (`make_flow` tắt lớp LLM của B12 → E5
-    `llm_layer_disabled`; nhánh có lớp LLM → B15 P6: test dưới.)"""
+    luật allow nào khớp (R11/R16/R20 đòi False) → không tự làm; 0 phiếu, 0 lần thực hiện. (D-104 R3B: vận hành không luật nào khớp → B12
+    dừng ở E5 `llm_layer_disabled`; chốt P6 của B15 kiểm ở test dưới, EVAL_MODE.)"""
     f = make_flow(classify(item(intent, text, action=action, slots=slots)))
     r = await f.submit(text)
     v = await f.values("T1")
     assert not (v.get("ctx_flags") or {}).get("target_is_other")
     assert Action.model_validate(v["intended_action"]).facts["device_owner_is_requester"] is False
     assert RiskDecision.model_validate(v["risk"]).matched_rule_id is None
-    assert (r.status, v["exit_code"]) == (S_ESCALATED, "E5")
+    assert (r.status, v["exit_code"], v["escalation_reason_detail"]) == (S_ESCALATED, "E5", "llm_layer_disabled")
     assert f.h.approvals.count("T1") == 0 and f.h.executor.calls["T1"] == 0
 
 
@@ -479,7 +479,7 @@ async def test_net_nodes_no_flag_other_device_llm_hitl_then_b15_p6_e5() -> None:
     state = {**state, "retrieved": [chunk], "retrieval_score": 0.95, "kb_version": "a" * 64}
     est = FakeRiskEstimator(RiskEstimate(raw_prob=0.01, p_method="self_report", factors=(FactorCode.ROUTINE_LOW_RISK,),
                                          prompt_id="b14_risk_estimate", prompt_version="1", model="gia", evidence_trimmed=0))  # fmt: skip
-    state = await n.run("b12_assess", b12_assess, state, estimator=est, calibrator=None)
+    state = await n.run("b12_assess", b12_assess, state, estimator=est, calibrator=None, eval_mode=True)  # R3B: chỉ EVAL_MODE
     risk = RiskDecision.model_validate(state["risk"])
     assert (risk.matched_rule_id, risk.route) == (None, "HITL")
     state = await n.run("b15_prepare_approval", b15_prepare_approval, state)

@@ -491,7 +491,8 @@ class RecordingEstimator:
 @pytest.mark.parametrize(("score", "keep"), [(LOW, False), (THRESHOLD, True)], ids=["kb_gap", "dat-nguong"])
 @pytest.mark.asyncio
 async def test_s11_b12_passes_only_grounded_chunks_to_estimator(score: float, keep: bool) -> None:
-    """Không luật nào khớp (máy người khác, trong giờ) → B14. Dưới ngưỡng (`kb_gap`) → estimator nhận `[]` (S0-P9)."""
+    """Không luật nào khớp (máy người khác, trong giờ) → B14. Dưới ngưỡng (`kb_gap`) → estimator nhận `[]` (S0-P9). R3B: estimator bản cũ
+    chỉ chạy ở EVAL_MODE."""
     meta = get_action_metadata().root["vpn"]["renew_vpn_cert"]
     action = Action(
         type="renew_vpn_cert", target="device:LAP-0417", requested_for="nv001", scope=meta.scope,
@@ -508,9 +509,11 @@ async def test_s11_b12_passes_only_grounded_chunks_to_estimator(score: float, ke
     deps = h.deps()
     spy = RecordingEstimator()
     deps.estimator = spy
+    deps.eval_mode = True
     with _run(h):
         out = await b12_assess.make(deps)(state)
-    assert out["escalation_reason_detail"] == "llm_layer_disabled"
+    assert (out["next"], out.get("exit_code")) == ("b15_prepare_approval", None)  # D-104 R3A: estimator lỗi → L1 (trước: E5)
+    assert h.audit.of("t1", "llm_layer_disabled")
     assert spy.seen == [chunks if keep else []]
 
 

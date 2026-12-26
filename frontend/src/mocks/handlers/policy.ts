@@ -14,7 +14,7 @@ import { readJson, reply, requireAny } from "./shared.ts";
 //   là của server) → 422 `invalid_policy` `errors[{loc, msg}]` → 200 `{valid: true, version_preview}`. Không lưu gì.
 // Không có PUT / restore / simulate (backend: 405 / 404).
 
-const RULE_TYPES = ["allow", "approval_required", "deny"];
+const RULE_TYPES = ["allow", "approval_required", "deny", "technical_l2"];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -22,7 +22,7 @@ const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 /**
  * Kiểm nghĩa GIẢ (demo), `loc` tính từ gốc nội dung như lỗi Pydantic của server: hằng số THRESHOLD_* là số trong [0, 1]
  * (lỗi trường → `["constants", khoá]`); THRESHOLD_LOW < THRESHOLD_HIGH (lỗi mức model → `["constants"]`);
- * `rules[i].type` ∈ allow | approval_required | deny; mỗi luật có `id`.
+ * `rules[i].type` ∈ allow | approval_required | deny | technical_l2; mỗi luật có `id`.
  */
 export function policyIssues(content: Record<string, unknown>): Issue[] {
   const issues: Issue[] = [];
@@ -51,7 +51,7 @@ export function policyIssues(content: Record<string, unknown>): Issue[] {
         issues.push({ loc: ["rules", i], msg: "Input should be a valid dictionary" });
         return;
       }
-      if (!RULE_TYPES.includes(rule.type as string)) issues.push({ loc: ["rules", i, "type"], msg: "Input should be 'allow', 'approval_required' or 'deny'" });
+      if (!RULE_TYPES.includes(rule.type as string)) issues.push({ loc: ["rules", i, "type"], msg: "Input should be 'allow', 'approval_required', 'deny' or 'technical_l2'" });
       if (typeof rule.id !== "string" || !rule.id) issues.push({ loc: ["rules", i, "id"], msg: "Field required" });
     });
   }

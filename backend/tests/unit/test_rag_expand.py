@@ -4,6 +4,7 @@ c8 (lọc quyền trên dữ liệu thật, Qdrant) ở `integration/test_b08_pg
 (`scroll_window` → `CollectionNotFound`/`VectorStoreError`) và c28 (`trim_to_budget` thuần)."""
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from app.core.clock import FakeClock
@@ -14,7 +15,7 @@ from app.rag.models import EvidenceBlock, RetrievalSystemError
 from app.rag.retriever import RagConfig, Retriever
 from app.rag.vector_store import CollectionNotFound, VectorStoreError
 from tests.fakes.fake_ml import FakeMlService
-from tests.fakes.rag import SpyIndex
+from tests.fakes.rag import SpyIndex, SpyPoint
 
 PSHA = "p" * 64
 KBV = "a" * 64
@@ -66,6 +67,65 @@ async def test_c26_other_vector_store_error_propagates_unchanged_in_expand() -> 
     with pytest.raises(VectorStoreError) as err:
         await r.expand_for_answer([_ref()], _ctx(), kb_version=KBV)
     assert not isinstance(err.value, RetrievalSystemError)
+
+
+# ---- A-03: anchor phải có thật trong index — thiếu / lệch / rỗng → RSE("expand") (E2), không dựng khối rỗng ----
+
+
+def _point(seq: int, *, text: str | None = None, doc_id: str = "D1", **over: Any) -> SpyPoint:
+    payload: dict[str, Any] = {
+        "chunk_id": f"{doc_id}#v1#{seq}", "doc_id": doc_id, "version": 1, "seq": seq, "title": "T", "heading_path": "H",
+        "text": f"T › H\n\n{f'MARK{seq}' if text is None else text}", "enabled": True, "sensitivity": "public",
+        "token_count": 10, **over,
+    }  # fmt: skip
+    return SpyPoint(f"{doc_id}-{seq}", payload)
+
+
+def _index(*points: SpyPoint) -> SpyIndex:
+    spy = SpyIndex()
+    spy.add_collection(COLL, metadata={"pipeline_sha": PSHA})
+    spy.add_points(COLL, list(points))
+    return spy
+
+
+@pytest.mark.asyncio
+async def test_anchor_with_neighbors_builds_one_block_in_seq_order() -> None:
+    [block] = await _retriever(_index(_point(2), _point(0), _point(1))).expand_for_answer([_ref(seq=1)], _ctx(), kb_version=KBV)
+    assert (block.anchor_chunk_id, block.text, block.tokens) == ("D1#v1#1", "MARK0\n\nMARK1\n\nMARK2", 30)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [],  # scroll rỗng
+        [_point(0), _point(2)],  # chỉ còn chunk liền kề, mất chính anchor
+        [_point(0), _point(1, chunk_id="D1#v2#1", version=2)],  # cùng vị trí nhưng là bản khác
+        [_point(0), _point(1, version=2)],
+        [_point(0), _point(1, chunk_id="D1#v1#9")],
+        [_point(0), _point(1, sensitivity="restricted")],  # quyền đã siết: người gửi không còn được xem anchor
+        [_point(0), _point(1, enabled=False)],
+        [_point(0), _point(1, text="")],
+        [_point(0), _point(1, text=" \n\t ")],
+        [_point(0), _point(1, token_count=0)],
+        [_point(0), _point(1, token_count=-5)],
+        [_point(0), _point(1, token_count=None)],
+        [_point(0), _point(1, token_count=True)],
+    ],
+    ids=["empty_scroll", "only_neighbors", "other_version", "version_mismatch", "id_mismatch", "acl_tightened", "disabled",
+         "empty_text", "blank_text", "zero_tokens", "negative_tokens", "no_tokens", "bool_tokens"],
+)  # fmt: skip
+@pytest.mark.asyncio
+async def test_missing_anchor_or_empty_scroll_is_not_evidence(points: list[SpyPoint]) -> None:
+    with pytest.raises(RetrievalSystemError) as err:
+        await _retriever(_index(*points)).expand_for_answer([_ref(seq=1)], _ctx(), kb_version=KBV)
+    assert (err.value.stage, err.value.kb_version, err.value.detail) == ("expand", KBV, "anchor")
+
+
+@pytest.mark.asyncio
+async def test_one_missing_anchor_fails_the_whole_expand() -> None:
+    """Anchor đầu còn, anchor sau mất: collection đã ghim bất nhất → E2, không trả lời bằng phần còn lại."""
+    with pytest.raises(RetrievalSystemError):
+        await _retriever(_index(_point(1))).expand_for_answer([_ref(seq=1), _ref("D2", 1, 0.8)], _ctx(), kb_version=KBV)
 
 
 # ---- trim_to_budget (c28, thuần) -------------------------------------------------------------------

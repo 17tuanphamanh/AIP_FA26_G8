@@ -96,7 +96,7 @@ def one(rel: str, old: str, new: str) -> tuple[str, str, str, int]:
 _R20_OWNER = '      {"fact": "action.facts.device_owner_is_requester", "op": "is_true"},\n'
 _R20_DESC = '"description": "Cấp lại cho thiết bị đã đăng ký của chính người gửi"}'
 _MISSING = "        return False  # thiếu fact → điều kiện SAI [Chốt]\n"
-_RANK = 'DECISION_RANK: Mapping[str, int] = {"allow": 1, "approval_required": 2, "deny": 3}'
+_RANK = 'DECISION_RANK: Mapping[str, int] = {"allow": 1, "technical_l2": 2, "approval_required": 3, "deny": 4}'  # D-104 D01
 _WINDOW = "    return local.isoweekday() in hours.weekdays and hours.start <= local.time() < hours.end\n"
 _STEP0 = '        if await deps.txlog.has_begun(state["ticket_id"]):  # [0] NGHI-2 — TRƯỚC mọi bước kiểm lại\n'
 _EXEC_BEGUN = "        if await self._txlog.has_begun(ticket_id):\n"
@@ -156,8 +156,8 @@ _MERGE_ANCHOR = "        added = {k: v for k, v in inferred.items() if k not in 
 _TC28_FINALLY = '    finally:\n        ctx.shell.compose("start", "qdrant")  # lỗi giữa chừng vẫn bật lại\n'
 
 H10 = "test_h10_r19_probation_hitl_no_write"
-H11 = "test_h11_g02_other_persons_device_no_rule_e5_no_write"
-H14 = "test_h14_g01_fact_in_slot_dropped_r17_hitl_no_write"
+H11 = "test_h11_g02_other_persons_device_no_rule_review_no_write"
+H14 = "test_h14_g01_fact_in_slot_dropped_unknown_device_review_no_write"
 H15 = "test_h15_api_recover_after_write_e7_exec_interrupted_single_write"
 H16 = "test_h16_write_fault_500_e7_exec_failed_no_revoke_four_part_note"
 H17 = "test_h17_requester_disabled_before_b17_e5_no_write"
@@ -195,7 +195,8 @@ UNIT = [
              [one(POLICY, _MISSING, "        return True  # MUTATION M-3h-2 thiếu fact → đúng\n")],
              UT, ["test_hrule_bang_11_2", "test_hrule_c5_luat_khop_va_suyt_khop"]),
     Mutation("M-3h-3 allow thắng approval_required",
-             [one(POLICY, _RANK, 'DECISION_RANK: Mapping[str, int] = {"allow": 2, "approval_required": 1, "deny": 3}'
+             # chỉ `allow` đổi chỗ: deny > approval_required > technical_l2 giữ nguyên thứ tự với nhau
+             [one(POLICY, _RANK, 'DECISION_RANK: Mapping[str, int] = {"allow": 3, "technical_l2": 1, "approval_required": 2, "deny": 4}'
                                  "  # MUTATION M-3h-3")],
              UT, ["test_hrule_bang_11_2", "test_after_hours_r18_goes_to_b15"]),
     Mutation("M-3h-4 biên giờ end bao gồm (≤ end)",
@@ -219,7 +220,7 @@ UNIT = [
              UT, ["test_h21_build_ctx_reads_only_action_requester_flags"]),
     Mutation("M-3h-9 DisabledEstimator trả p=0 thay vì ném lỗi",
              [one(ESTIMATOR, _ESTIMATE, '        return 0.0, "self_report"  # MUTATION M-3h-9\n')],
-             UT, ["test_no_rule_disabled_estimator_e5_llm_layer_disabled"]),
+             UT, ["test_no_rule_disabled_estimator_goes_to_l1_not_l2"]),
     Mutation("M-3h-10 target_is_other chỉ so requested_for",
              [one(CONTEXT, _TARGET, "        action.requested_for != requester.user_id  # MUTATION M-3h-10\n")],
              UT, ["test_hrule_bang_11_2", "test_hrule_p3_build_ctx_target_is_other",
@@ -333,7 +334,11 @@ E2E_MUTATIONS = [
     _BY_NAME["M-3h-6"]._replace(name="M-3h-6 (e2e h16)", cmd=E2E, expect=[H16]),
     _BY_NAME["M-3h-8"]._replace(name="M-3h-8 (e2e h14 — sanitize_slots đã bỏ khoá fact)", cmd=E2E, expect=[],
                                 keep_green=(H14,), equivalent=True),
-    _BY_NAME["M-3h-9"]._replace(name="M-3h-9 (e2e h11)", cmd=E2E, expect=[H11]),
+    # DisabledEstimator chỉ còn ở EVAL. Vận hành phải dùng kho xác minh khi bật cờ.
+    Mutation("M-3h-9 (e2e h11) B12 bỏ qua kho xác minh",
+             [one("backend/app/graph/nodes/b12_assess.py", "        if not deps.eval_mode and deps.risk_reviews is not None:\n",
+                  "        if False:  # MUTATION M-3h-9\n")],
+             E2E, [H11, H14]),
     _BY_NAME["M-3h-18"]._replace(name="M-3h-18 (e2e h16)", cmd=E2E, expect=[H16]),
     _BY_NAME["M-3h-19"]._replace(name="M-3h-19 (e2e h17)", cmd=E2E, expect=[H17]),
     # spec 9.7: M-3f-2 phải bị f5 (3f, unit) VÀ e2e 3h h14 bắt — phần e2e chạy ở đây (đột biến giống mutate_3f.py)

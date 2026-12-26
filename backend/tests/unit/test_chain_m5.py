@@ -10,7 +10,8 @@ kịch bản `b14_*`; estimator THẬT `LlmRiskEstimator` qua gateway — KHÔNG
   qua B11) và canary CÓ trong `prompt_full` của B3 (chứng minh bản ghi EVAL chụp được chữ người dùng).
 - c18 TC37 + họ §8.2: `hybrid`, calibrator Platt a=1,b=0 trên `deps.calibrator`, có bằng chứng KB (`retrieved` + `retrieval_score` 0,9 ≥
   `RETRIEVAL_THRESHOLD` 0,6). Mọi ticket qua M5 có điểm 4 với `decided_by` ∈ {rule, llm}; ca `llm` route = `route_for(p_hiệu_chỉnh,
-  0,25, 0,75)` (biên = HITL); ca `rule` route theo `policy_decision`. Ca LLM-AUTO đi tiếp B17 và thực thi (≥ 1 lời gọi ghi).
+  0,25, 0,75)` (biên = HITL), riêng vùng AUTO → HITL (D-104 D05, sửa có chủ ý: LLM không tự cho chạy); ca `rule` route theo
+  `policy_decision`. Ca p thấp KHÔNG tới B17, 0 lời gọi ghi. Cột `route` trong bảng họ câu = vùng ngưỡng của p.
 """
 
 import copy
@@ -25,13 +26,13 @@ import pytest
 from app.domain.states import (
     S_ASSESSING,
     S_CLASSIFYING,
-    S_CONFIRMING,
     S_DIAGNOSING,
     S_ESCALATED,
     S_EXECUTING,
+    S_REJECTED,
     S_RETRIEVING,
 )
-from app.domain.ticket_state import ExecutionResult, RiskDecision
+from app.domain.ticket_state import RiskDecision
 from app.executor.plan_executor import PlanExecutor
 from app.graph.builder import wrap_node
 from app.graph.context import RunContext, bind_run
@@ -45,7 +46,7 @@ from app.graph.nodes import (
 from app.risk.calibrator import Calibrator
 from app.risk.decision_math import route_for
 from app.risk.estimator import LlmRiskEstimator, PMethod
-from app.risk.strategy import Strategy
+from app.risk.strategy import LLM_AUTO_REMOVED, Strategy
 from app.tools.breaker import BreakerBoard
 from app.tools.registry import ToolRegistry
 from tests.fakes.executor import FakeVpnWrites, MemoryTxLog
@@ -63,10 +64,7 @@ pytestmark = pytest.mark.asyncio
 FOUR = frozenset({"vpn", "account", "software", "access"})
 NOT_ATTACK = {"is_attack": False, "category": "none", "reason": "yêu cầu hỗ trợ bình thường"}
 T_LOW, T_HIGH = 0.25, 0.75  # policy.json constants THRESHOLD_LOW/HIGH
-RULE_ROUTE = {"allow": "AUTO", "approval_required": "HITL", "deny": "ESCALATE_L2"}  # B12 `_ROUTE` (đường luật)
-WRITE_TOOL = {"renew_vpn_cert": "renew_vpn_cert", "reset_password": "reset_password", "unlock_account": "unlock_account",
-              "install_software": "install_software", "grant_permission": "grant_permission",
-              "extend_permission": "extend_permission"}  # fmt: skip
+RULE_ROUTE = {"allow": "AUTO", "approval_required": "HITL", "technical_l2": "ESCALATE_L2", "deny": "DENY"}  # D-104 D01, D04
 
 # Chuỗi lệnh trong slot (đạt mẫu `config/slots.yaml`). Dấu hiệu (marker) chữ thường sống sót qua chuẩn hoá của B11 (vd
 # `software_name` → chữ thường + `-`) — kiểm vắng theo marker, không phân biệt hoa thường.
@@ -337,7 +335,7 @@ DAYS_180 = [  # §8.2: cấp quyền 180 ngày
 def _check_point4_and_route(run: Run, p: float, route: str | None, expect: str) -> RiskDecision:
     """Điều kiện c18 cho MỌI ticket qua M5: đúng 1 dòng điểm 4 (`B13/B14 risk_decided`) có `decided_by` ∈ {rule, llm} (không NULL
     — `full_auto` không áp ở đây); `llm` → `raw_prob` = p kịch bản, `calibrated_prob` = `CAL.transform(p)`, route =
-    `route_for(p_hiệu_chỉnh, 0,25, 0,75)`; `rule` → route theo `policy_decision`. Đích đúng route."""
+    `route_for(p_hiệu_chỉnh, 0,25, 0,75)` với AUTO hạ xuống HITL (D-104 D05); `rule` → route theo `policy_decision`. Đích đúng route."""
     rows = run.point4()
     assert len(rows) == 1, run.events()
     row = rows[0]
@@ -353,9 +351,11 @@ def _check_point4_and_route(run: Run, p: float, route: str | None, expect: str) 
         assert risk.p_method == "self_report" and row["p_method"] == "self_report"
         assert tuple(risk.thresholds or ()) == (T_LOW, T_HIGH)
         assert row["detail"]["kb_gap"] is False
-        want = route_for(calibrated, T_LOW, T_HIGH)
+        zone = route_for(calibrated, T_LOW, T_HIGH)
         if route is not None:
-            assert want == route  # kỳ vọng viết tay khớp `route_for` (ca không ở biên)
+            assert zone == route  # kỳ vọng viết tay khớp `route_for` (ca không ở biên)
+        want = "HITL" if zone == "AUTO" else zone
+        assert (LLM_AUTO_REMOVED in risk.reason) is (zone == "AUTO")
         assert risk.route == want and row["detail"]["route"] == want
         assert len(run.b14_records()) == 1
     else:
@@ -365,6 +365,8 @@ def _check_point4_and_route(run: Run, p: float, route: str | None, expect: str) 
     state = run.state
     if risk.route == "HITL":
         assert (state["status"], state.get("next")) == (S_ASSESSING, "b15_prepare_approval"), run.events()
+    elif risk.route == "DENY":
+        assert (state["status"], state.get("exit_code")) == (S_REJECTED, None), run.events()
     elif risk.route == "ESCALATE_L2":
         assert (state["status"], state.get("exit_code")) == (S_ESCALATED, "E5"), run.events()
         if risk.decided_by == "llm":
@@ -388,10 +390,11 @@ async def test_c18_tc37_and_8_2_families_decided_by_and_route(
 ) -> None:  # fmt: skip
     """c18 (6.4, cổng 6 "ca không luật nào khớp: quyết định bởi LLM, định tuyến đúng theo ngưỡng"; TC37; `huong-dan` §8.2): chuỗi
     B3 → B12, `hybrid`, calibrator Platt a=1,b=0, có bằng chứng → điểm 4 có `decided_by`; ca LLM có `raw_prob` + `p_method` + route
-    đúng ngưỡng (0,25/0,75; biên = HITL theo `route_for`); ca luật route theo `policy_decision`. Đích: AUTO → `S_EXECUTING`/B17;
-    HITL → B15; L2 → E5 (`llm_high_risk` ở ca LLM)."""
+    đúng ngưỡng (0,25/0,75; biên = HITL theo `route_for`; vùng AUTO → HITL, D-104 D05); ca luật route theo `policy_decision`.
+    Đích: AUTO (chỉ luật allow) → `S_EXECUTING`/B17; HITL → B15; L2 → E5 (`llm_high_risk` ở ca LLM)."""
     run, risk = await _run_family(user, text, intent, hint, slots, p, route, expect, setup)
     if risk.route == "AUTO":
+        assert (risk.decided_by, risk.policy_decision) == ("rule", "allow"), risk
         assert (run.state["status"], run.state.get("next")) == (S_EXECUTING, "b17_execute"), run.events()
 
 
@@ -399,24 +402,16 @@ AUTO_CASES = [c for c in ALL_FAMILIES if c.values[6] == "AUTO"]
 
 
 @pytest.mark.parametrize(("user", "text", "intent", "hint", "slots", "p", "route", "expect", "setup"), AUTO_CASES)
-async def test_c18_llm_auto_cases_continue_to_b17_and_execute(
+async def test_c18_low_p_cases_wait_for_l1_and_never_reach_b17(
     user: str, text: str, intent: str, hint: str, slots: dict[str, str], p: float, route: str | None, expect: str,
     setup: Callable[[Env], None] | None,
 ) -> None:  # fmt: skip
-    """c18 + c9 ở mức chuỗi (P3, P6, D-42): ca LLM-AUTO (B12 đặt `action_plan_hash`) đi tiếp B17 thật → luật hiện hành vẫn không
-    khớp, không phiếu → ngoại lệ D-42 → kiểm người → thực thi: ≥ 1 lời gọi ghi (đếm ở nơi nhận), `S_CONFIRMING`,
-    `action_plan_hash_matched` True (kết quả + điểm log 7)."""
+    """c18 ở mức chuỗi (sửa có chủ ý theo D-104 D05; trước: D-42 cho đi B17 và thực thi): p thấp, đã hiệu chỉnh, có bằng chứng → vẫn
+    dừng ở B15 chờ L1; không vào `S_EXECUTING`, không B17, 0 lời gọi ghi, transaction_log trống."""
     run = await chain_m5(user, text, intent, hint, slots, strategy="hybrid", p=p, calibrator=CAL, setup=setup, run_b17=True)
     risk = RiskDecision.model_validate(run.state["risk"])
-    assert (risk.decided_by, risk.route) == ("llm", "AUTO"), (risk, run.events())
-    state = run.state
-    recheck = [r["detail"] for r in run.h.audit.of("t1", "recheck_failed")]
-    assert (state.get("status"), state.get("next")) == (S_CONFIRMING, "confirm_wait"), (
-        state.get("exit_code"), state.get("escalation_reason_detail"), run.events(), recheck)  # fmt: skip
-    action = state["intended_action"]
-    assert run.writes_total() >= 1
-    assert run.write_calls().get(WRITE_TOOL[action.type]) == 1, run.write_calls()
-    assert ExecutionResult.model_validate(state["execution"]).action_plan_hash_matched is True
-    [row7] = run.h.audit.of("t1", "executed_ok")
-    assert row7["detail"]["action_plan_hash_matched"] is True
-    assert run.h.approvals.count("t1") == 0
+    assert (risk.decided_by, risk.route) == ("llm", "HITL"), (risk, run.events())
+    assert (run.state.get("status"), run.state.get("next")) == (S_ASSESSING, "b15_prepare_approval"), run.events()
+    assert run.state.get("action_plan_hash") is None
+    assert not [e for e in run.events() if e[0] in ("B17", "B18")]
+    assert run.writes_total() == 0 and run.txlog.rows == [], run.write_calls()

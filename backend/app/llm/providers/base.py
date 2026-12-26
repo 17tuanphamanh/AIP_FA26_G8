@@ -26,6 +26,7 @@ class ProviderRequest:
     attempt: int  # lần thử thứ mấy trên đích này (0 = đầu tiên)
     variables: Mapping[str, Any]  # chỉ ScriptedLLM đọc (kịch bản dạng hàm, 7.5)
     trace: TraceParent | None  # chỉ preset stack đọc (turn_id → ticket, Q-3d-12)
+    top_p: float | None = None  # None = không gửi trường này (mọi prompt cũ); chỉ `sample_once` đặt (R4a)
 
 
 @dataclass(frozen=True)

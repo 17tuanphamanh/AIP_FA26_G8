@@ -27,6 +27,7 @@ SHORT_ID_LEN: Final = 8
 # KHÔNG có "B11": câu hỏi bổ sung không gửi email (người dùng trả lời trong chat).
 USER_KIND_BY_STEP: Final[Mapping[str, EmailKind]] = {
     "B10": "answer", "B16": "rejection", "B18": "result", "B20": "escalation",
+    "B12": "rejection",  # D-104 R3A: luật cấm
 }  # fmt: skip
 APPROVER_KIND: Final[Mapping[ApproverNoticeKind, EmailKind]] = {
     "new": "approval_new", "reminder_1": "approval_reminder_1", "reminder_2": "approval_reminder_2",

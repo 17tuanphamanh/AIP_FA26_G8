@@ -50,6 +50,23 @@ WAIT_NODES: Final[Mapping[str, str]] = {
 }
 
 
+# D-104 (M5 rework R2) — node chờ L1 xác minh dữ kiện, CHỈ có trong đồ thị khi dựng với `risk_review=True` (`ENABLE_RISK_REVIEW`). Để
+# ngoài `ROUTES`/`WAIT_NODES` nên đồ thị đang chạy không đổi. Từ node chờ chỉ về `b12_assess` xét lại hoặc chờ tiếp: không cạnh nào sang
+# `b15_prepare_approval`, `b17_execute`.
+RISK_REVIEW_NODE: Final = "risk_review_wait"
+REVIEW_WAIT_NODES: Final[Mapping[str, str]] = {RISK_REVIEW_NODE: "B14"}
+
+
+def routes_for(*, risk_review: bool = False) -> Mapping[str, frozenset[str]]:
+    if not risk_review:
+        return ROUTES
+    return {
+        **ROUTES,
+        "b12_assess": ROUTES["b12_assess"] | {RISK_REVIEW_NODE},
+        RISK_REVIEW_NODE: frozenset({"b12_assess", RISK_REVIEW_NODE, AUDIT}),
+    }
+
+
 def route_next(state: Mapping[str, Any]) -> str:
     """Đi theo `next` do goto() đặt — KHÔNG route theo status (P1 mục 5)."""
     return str(state["next"])

@@ -17,6 +17,8 @@ import {
   parseStrategyView,
   putStrategy,
   reasonLength,
+  RECORDED_STRATEGIES,
+  RUNTIME_STRATEGIES,
   STRATEGY_HISTORY_LIMIT,
 } from "./strategy.ts";
 import { parseTrace } from "./trace.ts";
@@ -56,7 +58,7 @@ async function rejection(promise: Promise<unknown>): Promise<ApiError> {
 
 const VIEW: StrategyView = {
   strategy: "hybrid",
-  selectable: ["rule_only", "hybrid", "hybrid_guarded"],
+  selectable: ["rule_only", "hybrid"],
   llm_calibrated: false,
   eval_mode: false,
   changed_by: null,
@@ -77,7 +79,9 @@ describe("t146: parseStrategyView — đủ khoá, enum chặt; thiếu llm_cali
   it.each([
     ["mảng trần", []],
     ["strategy ngoài tập vận hành (llm_only)", { ...VIEW, strategy: "llm_only" }],
-    ["selectable có giá trị lạ", { ...VIEW, selectable: ["hybrid", "full_auto"] }],
+    ["strategy hybrid_guarded (chỉ còn ở lịch sử — D-104 R3)", { ...VIEW, strategy: "hybrid_guarded" }],
+    ["selectable còn hybrid_guarded", { ...VIEW, selectable: ["rule_only", "hybrid", "hybrid_guarded"] }],
+    ["selectable có giá trị lạ",{ ...VIEW, selectable: ["hybrid", "full_auto"] }],
     ["selectable không phải mảng", { ...VIEW, selectable: "hybrid" }],
     ["llm_calibrated không phải boolean", { ...VIEW, llm_calibrated: "false" }],
     ["thiếu eval_mode", { ...VIEW, eval_mode: undefined }],
@@ -102,6 +106,15 @@ describe("t147: lịch sử đổi — {items, truncated}, thứ tự server, li
     const older = { ...item, changed_at: "2026-10-20T10:00:00Z", strategy_from: "rule_only", strategy_to: "hybrid" };
     const body = { items: [older, item], truncated: true }; // server cố ý trả cũ trước → FE không tự đảo
     expect(parseStrategyHistory(body).items.map((i) => i.changed_at)).toStrictEqual([older.changed_at, item.changed_at]);
+  });
+  it("dòng cũ hybrid_guarded (từ / sang) vẫn đọc được, giữ nguyên giá trị; không nằm trong tập chọn được", () => {
+    const items = [
+      { ...item, strategy_from: "hybrid_guarded", strategy_to: "hybrid" },
+      { ...item, strategy_from: "rule_only", strategy_to: "hybrid_guarded" },
+    ];
+    expect(parseStrategyHistory({ items, truncated: false }).items).toStrictEqual(items);
+    expect(RUNTIME_STRATEGIES).toStrictEqual(["rule_only", "hybrid"]);
+    expect(RECORDED_STRATEGIES).toStrictEqual(["rule_only", "hybrid", "hybrid_guarded"]);
   });
   it.each([
     ["mảng trần", [item]],
@@ -330,6 +343,14 @@ describe("t155: parseApprovalView + matched_rules (khoá gốc, tuỳ chọn) �
     const two = approval().matched_rules!.map((r) => ({ ...r, applied: true }));
     expect(parseApprovalView({ ...approval(), matched_rules: two }).matched_rules).toHaveLength(3);
   });
+  it("D-104 R3: luật technical_l2 và risk_view (policy_decision technical_l2, route DENY) → nhận; route lạ → 502", () => {
+    const rule = { rule_id: "R30", description: null, decision: "technical_l2", applied: true };
+    expect(parseApprovalView({ ...approval(), matched_rules: [rule] }).matched_rules).toStrictEqual([rule]);
+    const risk = (over: object) => ({ ...approval(), risk_view: { ...approval().risk_view!, auto_allowed: false, ...over } });
+    expect(parseApprovalView(risk({ policy_decision: "technical_l2", route: "ESCALATE_L2" })).risk_view!.policy_decision).toBe("technical_l2");
+    expect(parseApprovalView(risk({ policy_decision: "deny", route: "DENY" })).risk_view!.route).toBe("DENY");
+    bad(() => parseApprovalView(risk({ route: "REJECT" })), "invalid_approval_body");
+  });
   it.each([
     ["không phải mảng", { rule_id: "R1" }],
     ["null", null],
@@ -355,6 +376,8 @@ describe("t156: parseTrace — policy.matched_rules TUỲ CHỌN ở bước B13
     expect(parseTrace(trace(policy)).steps[0]!.policy!.matched_rules).toBeUndefined();
     expect(parseTrace(trace({ ...policy, matched_rules: [] })).steps[0]!.policy!.matched_rules).toStrictEqual([]);
     expect(parseTrace(trace({ ...policy, matched_rules: [rule] })).steps[0]!.policy!.matched_rules).toStrictEqual([rule]);
+    const technical = { ...rule, decision: "technical_l2" }; // D-104 R3
+    expect(parseTrace(trace({ ...policy, policy_decision: "technical_l2", matched_rules: [technical] })).steps[0]!.policy!.matched_rules).toStrictEqual([technical]);
   });
   it.each([
     ["matched_rules null", { ...policy, matched_rules: null }],

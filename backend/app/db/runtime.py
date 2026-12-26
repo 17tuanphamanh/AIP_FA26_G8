@@ -99,7 +99,8 @@ _MARK_REMINDER: dict[ReminderN, TextClause] = {
 # có `turns` mà thread rỗng — FAIL-2), HOẶC (2) ĐÚNG điều kiện `domain.children.round_ready` trên `SqlTicketStore.children_view` (D-77):
 # mọi con đã dừng (`final_state` hoặc phiếu duyệt `pending`, VÀ không còn lượt `turns` mở; hoặc có notice chưa gửi `needs ≠ none`) VÀ (có
 # notice chưa gửi HOẶC mọi con đã kết thúc) — vế sau để cha chỉ còn con chờ duyệt (đã báo) không bị đánh thức mỗi chu kỳ (con cạn phục hồi
-# ở B20 / tín hiệu đánh thức bị mất — NGHI-2). Đánh thức thừa (cha không ở `parent_wait`) là no-op.
+# ở B20 / tín hiệu đánh thức bị mất — NGHI-2). Đánh thức thừa (cha không ở `parent_wait`) là no-op. D-104 R2: hồ sơ L1 xác minh đang mở
+# tính như phiếu `pending` (con đã dừng), ở đây và ở `_ORPHAN_CHILDREN`.
 _PARENTS_TO_WAKE = text(
     "SELECT p.ticket_id FROM tickets p "
     "WHERE p.is_parent AND p.final_state IS NULL "
@@ -108,7 +109,8 @@ _PARENTS_TO_WAKE = text(
     "      < (SELECT count(*) FROM tickets c WHERE c.parent_ticket_id = p.ticket_id) "
     "  OR (NOT EXISTS (SELECT 1 FROM tickets c WHERE c.parent_ticket_id = p.ticket_id AND NOT ("
     "      ((c.final_state IS NOT NULL "
-    "        OR EXISTS (SELECT 1 FROM approvals a WHERE a.ticket_id = c.ticket_id AND a.status = 'pending')) "
+    "        OR EXISTS (SELECT 1 FROM approvals a WHERE a.ticket_id = c.ticket_id AND a.status = 'pending') "
+    "        OR EXISTS (SELECT 1 FROM risk_reviews v WHERE v.ticket_id = c.ticket_id AND v.status IN ('open', 'claimed'))) "
     "       AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.ticket_id = c.ticket_id AND t.ended_at IS NULL)) "
     "      OR EXISTS (SELECT 1 FROM child_notices n WHERE n.child_ticket_id = c.ticket_id AND n.parent_ticket_id = p.ticket_id "
     "                 AND n.delivered_at IS NULL AND n.needs <> 'none'))) "
@@ -127,6 +129,7 @@ _ORPHAN_CHILDREN = text(
     "              ORDER BY x.created_at DESC, x.notice_id DESC LIMIT 1) n ON true "
     "WHERE c.final_state IS NULL AND p.final_state IS NOT NULL "
     "AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.ticket_id = c.ticket_id AND a.status = 'pending') "
+    "AND NOT EXISTS (SELECT 1 FROM risk_reviews v WHERE v.ticket_id = c.ticket_id AND v.status IN ('open', 'claimed')) "
     "AND n.since <= CAST(:now AS timestamptz) "
     "    - make_interval(hours => CASE n.needs WHEN 'answer' THEN CAST(:clarify_h AS integer) ELSE CAST(:confirm_h AS integer) END) "
     "ORDER BY c.created_at LIMIT :limit"

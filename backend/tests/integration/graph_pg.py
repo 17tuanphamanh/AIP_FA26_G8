@@ -21,11 +21,12 @@ from app.auth.user_sync import AdUserSync, AuthApproverUsers
 from app.core.clock import FakeClock
 from app.db.escalations import SqlEscalationStore
 from app.db.identity import SqlIdentityReads
+from app.db.risk_reviews import SqlRiskReviewStore
 from app.db.runtime import SqlDeadlineStore, SqlEffectStore, SqlSpanSink, SqlTurnStore
 from app.db.session import Engines, create_engines
 from app.db.tickets import SqlTicketStore
 from app.executor.txlog import SqlTxLog
-from app.graph.builder import build_graph, fake_nodes, real_nodes
+from app.graph.builder import build_graph, fake_nodes, real_nodes, with_risk_review
 from app.graph.checkpoint import open_postgres_saver
 from app.graph.fakes import ApproverUsers, FakeScenario, NodeDeps
 from app.graph.lock import PgTicketLock
@@ -118,8 +119,9 @@ async def open_pg_runtime(
     audit: AuditWriter | None = None,
     approver_users: ApproverUsers | None = None,
     roster_in_ad: bool = True,
+    risk_review: bool = False,
 ) -> AsyncIterator[PgRuntime]:
-    """`roster_in_ad` (4b): gộp người trong roster + chuỗi quản lý (seed.json, `ad_seed.ROSTER_CHAIN`) vào `ad` — như
+    """`risk_review` (D-104 R2): `ENABLE_RISK_REVIEW` — đồ thị có `risk_review_wait`, kho `SqlRiskReviewStore`. `roster_in_ad` (4b): gộp người trong roster + chuỗi quản lý (seed.json, `ad_seed.ROSTER_CHAIN`) vào `ad` — như
     `GraphHarness`; không đè người test đã dựng."""
     settings = Settings(database_url=rw_url, ticket_lock_timeout=lock_timeout)
     engines = create_engines(settings)
@@ -146,12 +148,15 @@ async def open_pg_runtime(
         ml=FakeMlService().client(clock), rag=rag or FakeRag(), llm=llm or make_gateway(clock=clock).client,
         scenario=scenario, approver_id=approver_id,
         security_events=security, approvers=open_approvers(settings).root, approver_users=approver_users,
+        risk_reviews=SqlRiskReviewStore(engines.main) if risk_review else None,
     )  # fmt: skip
-    build_nodes = real_nodes if nodes == "real" else fake_nodes
+    graph_nodes = (real_nodes if nodes == "real" else fake_nodes)(deps)
+    if risk_review:
+        graph_nodes = with_risk_review(graph_nodes, deps)
     try:
         async with open_postgres_saver(rw_url, max_size=5) as saver:
             runner = Runner(
-                build_graph(build_nodes(deps), saver), lock=PgTicketLock(engines.lock),
+                build_graph(graph_nodes, saver, risk_review=risk_review), lock=PgTicketLock(engines.lock),
                 turns=turns, audit=audit or AuditWriter(engines.main), effects=SqlEffectStore(engines.main),
                 spans=SqlSpanSink(engines.main), clock=clock, can_execute=can_execute,
                 turn_budget_s=settings.turn_budget_s, safety_margin_s=settings.safety_margin_s,

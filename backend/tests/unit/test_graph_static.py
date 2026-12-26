@@ -14,10 +14,18 @@ import app.graph.nodes
 import pytest
 from app.domain import states
 from app.domain.states import S_NEW, forbidden_rule, is_allowed
-from app.graph.routing import AUDIT, ENTRY, ROUTES, WAIT_NODES
+from app.graph.routing import (
+    AUDIT,
+    ENTRY,
+    REVIEW_WAIT_NODES,
+    RISK_REVIEW_NODE,
+    WAIT_NODES,
+    routes_for,
+)
 from langgraph.graph import END
 from tests.fakes.graph import GraphHarness
 
+ALL_ROUTES = routes_for(risk_review=True)
 NODES_DIR = Path(app.graph.nodes.__file__).parent
 PARENT_NODES = {"parent_wait", "parent_reply_wait"}  # quy tắc 3 (D-31): chỉ ticket cha
 D20 = (states.S_CLARIFYING, states.S_DIAGNOSING)
@@ -39,7 +47,7 @@ def _node_functions(tree: ast.AST) -> list[tuple[str, ast.AST]]:
         if not (isinstance(make, ast.FunctionDef) and make.name == "make"):
             continue
         inner = [f for f in make.body if isinstance(f, ast.AsyncFunctionDef)]
-        names = [f.name for f in inner if f.name in ROUTES]
+        names = [f.name for f in inner if f.name in ALL_ROUTES]
         if names:
             assert len(names) == 1, f"make() có nhiều node: {names}"
             out += [(names[0], f) for f in inner]
@@ -83,13 +91,13 @@ def entry_states() -> dict[str, set[str]]:
 
 
 def test_every_node_except_audit_has_gotos() -> None:
-    assert set(GOTOS) == set(ROUTES) - {AUDIT}
+    assert set(GOTOS) == set(ALL_ROUTES) - {AUDIT}
 
 
 def test_every_goto_target_is_in_routes_of_its_node() -> None:
     for node, calls in GOTOS.items():
         for _, targets, _, _ in calls:
-            assert targets <= ROUTES[node], (node, targets - ROUTES[node])
+            assert targets <= ALL_ROUTES[node], (node, targets - ALL_ROUTES[node])
 
 
 def test_every_entry_to_exit_pair_passes_is_allowed() -> None:
@@ -104,30 +112,52 @@ def test_every_entry_to_exit_pair_passes_is_allowed() -> None:
                     frm, to) in {(states.S_PENDING_APPROVAL, states.S_EXECUTING)}, (node, frm, to)
                 if is_allowed(view, frm, to):
                     continue
+                if (frm, to) in states.DENY_ONLY:  # D-104 R3A: chỉ B12, chỉ khi luật cấm quyết định
+                    assert node == "b12_assess"
+                    assert is_allowed({**view, "risk": {"decided_by": "rule", "policy_decision": "deny"}}, frm, to)
+                    continue
                 assert is_allowed(view, frm, to, rediagnose_on_new_slot=True), (node, frm, to)
                 needs_flag.add((frm, to))
     assert needs_flag <= {D20}  # chỉ đích D-20 cần cờ REDIAGNOSE_ON_NEW_SLOT
 
 
-def test_every_node_reaches_audit_and_is_reachable_from_entry() -> None:
-    assert all(AUDIT in targets for name, targets in ROUTES.items() if name != AUDIT)
-    assert ROUTES[AUDIT] == {END}
+@pytest.mark.parametrize("risk_review", [False, True])
+def test_every_node_reaches_audit_and_is_reachable_from_entry(risk_review: bool) -> None:
+    routes = routes_for(risk_review=risk_review)
+    assert (RISK_REVIEW_NODE in routes) == risk_review
+    assert (RISK_REVIEW_NODE in routes["b12_assess"]) == risk_review
+    for node in routes:
+        if node != AUDIT:
+            assert node in GOTOS
+            for status, targets, step, event in GOTOS[node]:
+                if node == "b12_assess" and RISK_REVIEW_NODE in targets:
+                    assert targets == {RISK_REVIEW_NODE}
+                    assert (status, step, event) == (states.S_ASSESSING, "B14", "review_requested")
+                    assert (targets <= routes[node]) == risk_review
+                else:
+                    assert targets <= routes[node]
+    assert all(AUDIT in targets for name, targets in routes.items() if name != AUDIT)
+    assert routes[AUDIT] == {END}
     seen, todo = {ENTRY}, [ENTRY]
     while todo:
-        for nxt in ROUTES.get(todo.pop(), ()):
+        for nxt in routes.get(todo.pop(), ()):
             if nxt != END and nxt not in seen:
                 seen.add(nxt)
                 todo.append(nxt)
-    assert seen == set(ROUTES)
+    assert seen == set(routes)
 
 
 def test_wait_nodes_are_routed_nodes() -> None:
-    assert set(WAIT_NODES) <= set(ROUTES)
+    assert set(WAIT_NODES) <= set(routes_for())
+    assert set(REVIEW_WAIT_NODES) <= set(ALL_ROUTES)
 
 
-@pytest.mark.parametrize("name", sorted(ROUTES))
-def test_every_compiled_node_is_traced_then_boundary(name: str) -> None:
-    graph = GraphHarness().runner.graph
+@pytest.mark.parametrize(
+    ("risk_review", "name"),
+    [(flag, name) for flag in (False, True) for name in sorted(routes_for(risk_review=flag))],
+)
+def test_every_compiled_node_is_traced_then_boundary(risk_review: bool, name: str) -> None:
+    graph = GraphHarness(risk_review=risk_review).runner.graph
     outer = cast(Any, graph.builder.nodes[name]).runnable.afunc  # RunnableCallable.afunc (kiểu công khai là union)
     assert outer.__dict__.get("traced"), name  # traced(...) ngoài cùng
     inner = outer.__wrapped__

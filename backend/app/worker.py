@@ -116,7 +116,7 @@ async def run() -> None:
             jobs = WorkerJobs(
                 rt.runner, rt.deadlines, rt.turns,
                 stale_after=timedelta(seconds=settings.worker_stale_turn_seconds),
-                batch=settings.worker_batch, notify_approver=notice,
+                batch=settings.worker_batch, notify_approver=notice, risk_reviews=rt.risk_reviews,
             )  # fmt: skip
             scheduler = AsyncIOScheduler(timezone="UTC")
             schedule_jobs(scheduler, jobs, settings, clock)

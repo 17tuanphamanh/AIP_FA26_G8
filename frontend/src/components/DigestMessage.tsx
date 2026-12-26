@@ -17,6 +17,7 @@ import {
 import { ownEntry } from "../lib/lookup.ts";
 import { AVATAR_CLASS, AVATAR_INDENT } from "./avatar.ts";
 import type { Digest } from "./messages.ts";
+import { RejectionText } from "./RejectionText.tsx";
 import { SafeMarkdown } from "./SafeMarkdown.tsx";
 
 // B4EmpDigest — tin tổng hợp của yêu cầu nhiều ý (D-31, P1 §8.2): MỘT tin mỗi lượt, mỗi ý một khối "Ý n – …", MỘT nút
@@ -160,7 +161,11 @@ function DigestBlock({ item, active, sending, draft, error, onChange, newRequest
         </h3>
         <span className={`shrink-0 text-secondary ${urgent ? "text-orange-ink" : "text-ink-2"}`}>{itemLabel(item)}</span>
       </div>
-      {item.text.trim() ? <SafeMarkdown text={item.text} /> : null}
+      {!item.text.trim() ? null : item.kind === "rejection" ? (
+        <RejectionText text={item.text} fallback={<SafeMarkdown text={item.text} />} />
+      ) : (
+        <SafeMarkdown text={item.text} />
+      )}
 
       {asks && item.needs === "confirm" ? (
         <>

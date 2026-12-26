@@ -18,7 +18,13 @@ from typing import Any
 import httpx
 import pytest
 from app.api import notifications as notif
-from app.db.escalations import CLAIM_EVENT, FLOW_STEP, RAISE_EVENT
+from app.db.escalations import (
+    CLAIM_EVENT,
+    FLOW_STEP,
+    RAISE_EVENT,
+    ClaimRequest,
+    EscalationHead,
+)
 from app.db.notifications import NotificationRow
 from app.domain.escalation_flow import (
     L3_SLA_HOURS,
@@ -174,6 +180,37 @@ async def test_raise_blocked_when_other_holds_case() -> None:
         assert (await _post(env, "/api/escalations/1/claim", await _login(env, "ha.lt"))).status_code == 200
         r = await _post(env, "/api/escalations/1/raise", await _login(env, "long.nh"), {"target": "vendor", "note": NOTE})
         assert (r.status_code, r.json()) == (409, {"detail": "already_claimed"}) and esc.rows[0]["tier"] == 2
+
+
+# ---- A-09: người khác nhận ca giữa lúc route đọc ca và lúc ghi ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("action", "body"),
+    [("close", {"close_result": "completed", "note": NOTE}), ("raise", {"target": "vendor", "note": NOTE})],
+)
+async def test_claim_between_read_and_write_blocks_stale_actor(
+    monkeypatch: pytest.MonkeyPatch, action: str, body: dict[str, Any]
+) -> None:
+    async with env_with("E1") as (env, esc):
+        long_, ha = await _login(env, "long.nh"), await _login(env, "ha.lt")
+        read = esc.get
+
+        async def get(escalation_id: int) -> EscalationHead | None:
+            head = await read(escalation_id)  # route nhận bản cũ: chưa ai nhận
+            monkeypatch.setattr(esc, "get", read)
+            assert await esc.claim(ClaimRequest(escalation_id, "l1_01", 2, env.clock.now())) == "claimed"
+            return head
+
+        monkeypatch.setattr(esc, "get", get)
+        before, logged = dict(esc.rows[0]), len(env.h.audit.rows)
+        r = await _post(env, f"/api/escalations/1/{action}", long_, body)
+        assert (r.status_code, r.json()) == (409, {"detail": "already_claimed"})
+        assert esc.rows[0] == {**before, "assigned_to": "l1_01", "assigned_at": env.clock.now()}
+        assert env.h.tickets.rows["esc-1"]["final"].close_reason is None
+        assert [(a["step"], a["event"]) for a in env.h.audit.rows[logged:]] == [(FLOW_STEP, CLAIM_EVENT)]
+        r = await _post(env, f"/api/escalations/1/{action}", ha, body)  # người đang giữ vẫn làm được
+        assert r.status_code == 200, r.text
 
 
 # ---- 3. Trưởng IT xử lý ca cấp 3 + lời nhắn người dùng ------------------------------------------------------------------------

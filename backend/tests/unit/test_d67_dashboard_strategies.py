@@ -1,7 +1,7 @@
 """D-67 P2 — `GET /api/dashboard/strategies` không cần DB (SQL thật: `tests/integration/test_dashboard_strategies_pg.py`).
 
 - Hợp đồng BE chốt 26/10: đúng 17 khoá, đúng thứ tự, `kind`/`unit`; tỉ lệ `{num, den}`; giá trị `{value}` hoặc `{value, n}` (khoá kèm n);
-  chiến lược 0 lá → null; `strategies` = RUNTIME_SELECTABLE; `source` real|sim (mặc định real), `all` → 422; `source` trong thân trùng
+  chiến lược 0 lá → null; `strategies` = COMPARED (R3B: vẫn có cột `hybrid_guarded` — số cũ); `source` real|sim (mặc định real), `all` → 422; `source` trong thân trùng
   `source` gửi; thiếu DSN monitor → 503 `monitor_unavailable`; quyền `dashboard:read:all` (L1, L2, nhân viên → 403).
 """
 
@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from app.api import dashboard_strategies as route
 from app.monitor.queries.strategies import STRATEGY_METRICS, assemble, cells
-from app.risk.strategy import RUNTIME_SELECTABLE
+from app.risk.strategy import COMPARED
 from tests.fakes.auth import EPOCH
 from tests.unit.auth_helpers import AuthEnv, auth_env
 
@@ -84,7 +84,7 @@ def test_cells_no_spans_no_human_decision_value_null_with_n_zero() -> None:
 
 
 def test_assemble_zero_leaf_strategy_is_null_everywhere() -> None:
-    got = assemble(list(RUNTIME_SELECTABLE), {"hybrid": AGG}, {"hybrid": {"vpn": 7, "none": 3}})
+    got = assemble(list(COMPARED),{"hybrid": AGG}, {"hybrid": {"vpn": 7, "none": 3}})
     assert [spec.key for spec, _ in got.metrics] == KEYS
     for _, values in got.metrics:
         assert list(values) == ["rule_only", "hybrid", "hybrid_guarded"]

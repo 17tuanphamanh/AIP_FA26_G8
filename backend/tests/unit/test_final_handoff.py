@@ -144,6 +144,10 @@ def test_s0a1_threshold_is_required_keyword() -> None:
 
 def test_only_e5_is_deny_case() -> None:
     assert [c.value for c in ExitCode if is_deny_case(c.value)] == ["E5"]
+    # D-104 R3A: trừ đúng một lý do — L2 điều tra kỹ thuật; dòng cũ `policy_deny` vẫn là ca cấm
+    assert not is_deny_case("E5", "technical_l2")
+    for reason in ("policy_deny", "llm_high_risk", "llm_layer_disabled", "recheck_failed", None):
+        assert is_deny_case("E5", reason), reason
 
 
 def test_templates_file_covers_every_code() -> None:

@@ -34,7 +34,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.db.models import Approval, ChildNotice, Ticket, TicketHidden, Turn
+from app.db.models import Approval, ChildNotice, RiskReview, Ticket, TicketHidden, Turn
 from app.db.runtime import current_tx
 from app.db.security_events import check_event, insert_event
 from app.domain.children import (
@@ -47,6 +47,7 @@ from app.domain.children import (
 )
 from app.domain.dedup import OpenCandidate
 from app.domain.final import FinalSummary
+from app.domain.risk_review import ACTIVE_REVIEW_STATUSES
 from app.domain.session_memory import FollowUpSource
 
 _TICKETS: Table = Ticket.__table__  # type: ignore[assignment]
@@ -54,6 +55,7 @@ _TURNS: Table = Turn.__table__  # type: ignore[assignment]
 _NOTICES: Table = ChildNotice.__table__  # type: ignore[assignment]
 _HIDDEN: Table = TicketHidden.__table__  # type: ignore[assignment]
 _APPROVALS: Table = Approval.__table__  # type: ignore[assignment]
+_REVIEWS: Table = RiskReview.__table__  # type: ignore[assignment]
 _FINAL_COLUMNS = (
     "final_state", "exit_code", "block_reason", "close_reason", "resolution_path",
     "aggregate_status", "auto_closed", "intent", "slots", "total_turns", "total_duration_seconds",
@@ -109,6 +111,7 @@ _HANDOFF_ROWS = text(
     "        AND s.result_ref = 'started:' || c.ticket_id) AS started, "
     "EXISTS (SELECT 1 FROM transaction_log x WHERE x.ticket_id = c.ticket_id) AS executed, "
     "EXISTS (SELECT 1 FROM approvals a WHERE a.ticket_id = c.ticket_id AND a.status = 'pending') AS pending_approval, "
+    "EXISTS (SELECT 1 FROM risk_reviews v WHERE v.ticket_id = c.ticket_id AND v.status IN ('open', 'claimed')) AS pending_review, "
     "(SELECT n.needs FROM child_notices n WHERE n.child_ticket_id = c.ticket_id AND n.needs <> 'none' "
     " ORDER BY n.created_at DESC, n.notice_id DESC LIMIT 1) AS needs "
     "FROM tickets c WHERE c.parent_ticket_id = :parent"
@@ -337,6 +340,10 @@ class SqlTicketStore:
             approving: set[str] = set((await conn.execute(
                 select(_APPROVALS.c.ticket_id).where(_APPROVALS.c.ticket_id.in_(list(children)), _APPROVALS.c.status == "pending")
             )).scalars().all())  # fmt: skip
+            reviewing: set[str] = set((await conn.execute(
+                select(_REVIEWS.c.ticket_id)
+                .where(_REVIEWS.c.ticket_id.in_(list(children)), _REVIEWS.c.status.in_(ACTIVE_REVIEW_STATUSES))
+            )).scalars().all())  # fmt: skip
             rows = (await conn.execute(
                 select(n.notice_id, n.child_ticket_id, n.source_step, n.kind, n.needs, n.body, n.created_at)
                 .where(n.parent_ticket_id == parent_id, n.child_ticket_id.in_(list(children)), unsent)
@@ -350,7 +357,7 @@ class SqlTicketStore:
         # Con "kết thúc" = có `final_state` VÀ không còn lượt mở (soát lượt 2: B20 của con ghi `final_state` TRƯỚC notice escalation —
         # cha đối soát giữa hai việc đó sẽ đóng mà notice không bao giờ được gửi)
         return [ChildView(cid, child_index(cid), None if cid in running else finals.get(cid), tuple(pending[cid]),
-                          cid in approving and cid not in running)
+                          cid in approving and cid not in running, cid in reviewing and cid not in running)
                 for cid in children]  # fmt: skip
 
     async def deliver_round(self, parent_id: str, round_no: int, notice_ids: Sequence[int], at: datetime) -> str:
@@ -383,6 +390,7 @@ class SqlTicketStore:
     async def children_status(self, parent_id: str) -> list[ChildHandoffRow]:
         async with self._engine.connect() as conn:
             rows = (await conn.execute(_HANDOFF_ROWS, {"parent": parent_id})).all()
-        out = [ChildHandoffRow(r.ticket_id, bool(r.started), r.final_state, bool(r.executed), bool(r.pending_approval), r.needs)
+        out = [ChildHandoffRow(r.ticket_id, bool(r.started), r.final_state, bool(r.executed), bool(r.pending_approval), r.needs,
+                               bool(r.pending_review))
                for r in rows]  # fmt: skip
         return sorted(out, key=lambda r: child_index(r.child_id))

@@ -16,6 +16,7 @@ PERMS: Mapping[Role, frozenset[str]] = {
     | {
         "ticket:read:any", "approval:decide", "decision:override",
         "escalation:handle", "dashboard:read:own", "audit:read:own",
+        "risk:review",  # D-104 (M5 rework R2): xác minh dữ kiện — KHÔNG phải `approval:decide`
     },
     "manager": _BASE
     | {
@@ -23,6 +24,7 @@ PERMS: Mapping[Role, frozenset[str]] = {
         "policy:read", "policy:edit", "dashboard:read:all", "audit:read:all",
         "kb:edit", "alert:read", "llm_status:read",
         "escalation:handle:l3",  # D-99 (TA chốt 17/11): Trưởng bộ phận IT nhận ca L2 chuyển lên (cấp 3)
+        "risk:review",  # D-104: dự phòng khi L1 vắng
     },
     "l2": _BASE | {"ticket:read:any", "escalation:handle", "kb:edit"},
 }  # fmt: skip

@@ -82,7 +82,7 @@ describe("t65: handler policy = hình dạng route thật F7 (đọc, mảng tr�
       error: "invalid_policy",
       errors: [
         { loc: ["constants"], msg: "Value error, THRESHOLD_LOW phải nhỏ hơn THRESHOLD_HIGH" },
-        { loc: ["rules", 1, "type"], msg: "Input should be 'allow', 'approval_required' or 'deny'" },
+        { loc: ["rules", 1, "type"], msg: "Input should be 'allow', 'approval_required', 'deny' or 'technical_l2'" },
       ],
     });
     const shape = (await validate({ content: [], extra: 1 }))!;
@@ -90,6 +90,7 @@ describe("t65: handler policy = hình dạng route thật F7 (đọc, mảng tr�
     const big = (await validate({ content: { ...POLICY_DEMO, note: "x".repeat(70_000) } }))!;
     expect([big.status, await big.json()]).toStrictEqual([413, { detail: "payload_too_large" }]);
     expect(policyIssues(POLICY_DEMO)).toStrictEqual([]);
+    expect(policyIssues({ ...POLICY_DEMO, rules: [{ ...POLICY_DEMO.rules[0], type: "technical_l2" }] })).toStrictEqual([]); // D-104 R3
   });
 
   it("api/policy.ts đi qua handler: getPolicy / listPolicyVersions / validatePolicy nhận đúng hình dạng (fail-closed không bắt nhầm)", async () => {

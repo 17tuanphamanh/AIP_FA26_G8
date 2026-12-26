@@ -1,5 +1,8 @@
 Prompt của từng nhánh (b02_injection_judge.yaml, b03_classify.yaml, …) — sửa là đổi hành vi agent. Xem docs/spec/build/01-kien-truc-project.md mục 3.
 
+Thư mục con `review/` (M5 rework R4a, chưa nối runtime) KHÔNG thuộc bộ dưới đây: nạp riêng bởi `backend/app/risk/review_sampler.py`,
+schema ở `backend/app/risk/review_models.py`, không có phản hồi trong `config/scripted/`.
+
 Mỗi file là nguồn DUY NHẤT của prompt đó (PLAN-3d Q-3d-5; nạp bởi `backend/app/llm/registry.py`, sai → backend/worker
 không khởi động):
 

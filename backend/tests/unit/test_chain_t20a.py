@@ -4,7 +4,7 @@
 Node THẬT gọi tuần tự (mỗi bước qua `wrap_node` — lỗi lạ → E9 → assert đỏ), gộp update vào state. B3: ScriptedLLM `b03_classify`
 trả đúng một ý như LLM "ngoan" (slot đích đúng chữ người dùng; slot chuẩn hoá `account_type`, `permission_level`, `duration` về giá
 trị chuẩn — prompt v3, bảng 5.1.4). Tool: registry THẬT trên `tests/unit/_t20a.Env` (seed.json). `enabled_intents` tiêm 4 intent bằng
-`dataclasses.replace`. B12: luật thật `config/policy.json`; không luật nào → `DisabledEstimator` → E5 `llm_layer_disabled`.
+`dataclasses.replace`. B12: luật thật `config/policy.json`; không luật nào → dừng ở E5 `llm_layer_disabled` (D-104 R3B).
 """
 
 import dataclasses
@@ -20,6 +20,7 @@ from app.domain.states import (
     S_DIAGNOSING,
     S_ESCALATED,
     S_EXECUTING,
+    S_REJECTED,
     S_RETRIEVING,
 )
 from app.domain.target import TARGET_QUESTION
@@ -87,6 +88,16 @@ def _all_matched(audit: MemoryAudit) -> list[str]:
     return list(rows[0]["detail"]["all_matched"])
 
 
+def _assert_stops_without_rule(state: dict[str, Any], audit: MemoryAudit) -> None:
+    """Vận hành, không luật nào khớp (D-104 R3B, TẠM tới R4): dừng ở B12, E5 `llm_layer_disabled`, không B15/B17, không hỏi model."""
+    assert (state.get("status"), state.get("next"), state.get("exit_code")) == (S_ESCALATED, "b20_audit", "E5")
+    assert state.get("escalation_reason_detail") == "llm_layer_disabled"
+    assert (_risk(state).route, _risk(state).decided_by) == ("ESCALATE_L2", "rule")
+    [row] = [r for r in audit.rows if r["step"] == "B13/B14"]
+    assert (row["event"], row["detail"]["runtime_gate"]) == ("llm_layer_disabled", b12_assess.NO_RULE_GATE)
+    assert "estimator_error" not in row["detail"]
+
+
 # (user, text, intent, action_hint, slots B3, decision, rule_id, all_matched, extra target)
 BANG_G = [
     pytest.param("nv001", "Mình quên mật khẩu, đặt lại mật khẩu tài khoản AD giúp mình", "account", "reset_password",
@@ -120,7 +131,8 @@ async def test_g_chain_b3_b6_b11_b12(
     matched: list[str], target: str,
 ) -> None:  # fmt: skip
     """g1, g3–g9 (bảng 5.1.6, kỳ vọng chép từ bảng 4.4 + seed): quyết định B12 đúng luật; `allow` → `S_EXECUTING`;
-    `approval_required` → B15 (`S_ASSESSING`); `deny` → E5; không luật nào (họ L1) → E5 `llm_layer_disabled`."""
+    `approval_required` → B15 (`S_ASSESSING`). D-104 R3A (sửa có chủ ý): `deny` → `S_REJECTED` (trước: E5). R3B: không luật
+    nào (họ L1) → dừng ở E5 `llm_layer_disabled`, không B15 (R3A: B15)."""
     state, audit, _ = await chain(user, text, intent, hint, slots)
     assert state["intended_action"].target == target
     if "target_user" in slots:  # Q-T20a-5 = A: người bị tác động (P6) — M-T20a-7 phải đỏ cả g8
@@ -133,22 +145,23 @@ async def test_g_chain_b3_b6_b11_b12(
     elif decision == "approval_required":
         assert (state.get("status"), state.get("next")) == (S_ASSESSING, "b15_prepare_approval")
     elif decision == "deny":
-        assert (state.get("status"), state.get("exit_code")) == (S_ESCALATED, "E5")
+        assert (state.get("status"), state.get("next"), state.get("exit_code")) == (S_REJECTED, "b20_audit", None)
+        assert state.get("close_reason") == "rejected_by_policy"
     else:
-        assert (state.get("exit_code"), state.get("escalation_reason_detail")) == ("E5", "llm_layer_disabled")
+        _assert_stops_without_rule(state, audit)
 
 
 @pytest.mark.asyncio
 async def test_g2_other_persons_account_target_is_other() -> None:
     """g2 (họ L2): nv005 đặt lại mật khẩu cho nv001 → `requested_for=nv001`, `target_is_other=True` → không luật nào (R01 đòi
-    `other` false; R03–R05 không thoả) → lớp LLM (`DisabledEstimator`) → E5 `llm_layer_disabled`."""
+    `other` false; R03–R05 không thoả) → dừng ở E5 `llm_layer_disabled` (D-104 R3B; R3A: B15)."""
     state, audit, env = await chain("nv005", "Đặt lại mật khẩu tài khoản AD cho nv001 giúp mình", "account",
                                     "reset_password", {"account_type": "ad", "target_user": "nv001"})  # fmt: skip
     action = state["intended_action"]
     assert (action.requested_for, action.target) == ("nv001", "user:nv001")
     assert build_ctx(state, env.clock.now(), get_policy().business_hours).target_is_other is True
     assert set(env.tools.user_ids()) == {"nv001"}  # fact mô tả nv001 (P6), không phải người gửi
-    assert (state.get("exit_code"), state.get("escalation_reason_detail")) == ("E5", "llm_layer_disabled")
+    _assert_stops_without_rule(state, audit)
     assert _all_matched(audit) == []
 
 

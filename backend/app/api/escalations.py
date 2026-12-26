@@ -12,7 +12,7 @@ nhân viên, manager → 403).
 `POST /api/escalations/{id}/close` thân `{close_result, note}` → 200 `EscalationCloseOut`. Thứ tự kiểm: 401 → 403 (`require`) → 422 thân
 (`parse_body`, `fields` không tiền tố như mọi thân tự kiểm) → 404 `not_found` (id không có / hỏng) → 409 `already_closed` → 403 +
 `permission_denied` khi người đóng là CHÍNH người gửi ticket (Q5a soát 12/11 — `authz.can_close_escalation`) → 422
-`fields: ["close_result"]` (`completed` cho ca deny / E5 / E6 — `authz.can_close_escalation`) → privacy guard trên `note` (lỗi → 503;
+`fields: ["close_result"]` (`completed` cho ca deny / E5 / E6, trừ E5 `technical_l2` D-104 — `authz.can_close_escalation`) → privacy guard trên `note` (lỗi → 503;
 bản che chỉ khoảng trắng hoặc > 1000 ký tự → 422 `fields: ["note"]`, KHÔNG cắt — cắt ngang có thể vỡ mặt nạ) → `close` MỘT transaction
 (`db/escalations.SqlEscalationStore.close`); thua lần đóng đồng thời → 409.
 D-99 (17/11/2026, Tuấn Anh chốt phần 1–5; luật thuần ở `domain/escalation_flow.py`):
@@ -24,7 +24,8 @@ D-99 (17/11/2026, Tuấn Anh chốt phần 1–5; luật thuần ở `domain/esc
   `escalation:handle`, không phải người gửi; ca đã có người khác nhận → 409 `already_claimed`; đã ở cấp 3 → 409 `already_raised`. Ghi chú
   qua privacy guard như `note` của `/close`.
 - `/close` thêm `user_message` (tuỳ chọn, 1–500 ký tự): che + qua `OutputGuard` (vi phạm → 422 `fields: ["user_message"]`). Ca cấp 3 chỉ
-  Trưởng IT đóng; ca người khác đang nhận → 409 `already_claimed`.
+  Trưởng IT đóng; ca người khác đang nhận → 409 `already_claimed`. `/close` và `/raise` kiểm người giữ ca HAI lần: lúc đọc, và ngay trong
+  lệnh `UPDATE` (người khác nhận ca ở giữa → cùng 409 đó, không ghi gì vào ca).
 - `reopened_as_new` làm phương án (A): SAU khi đóng ca, tạo ticket mới cùng người gửi + cùng nội dung đã che, chạy lại từ đầu, ghi
   `escalations.new_ticket_id`. Tạo lỗi → ca vẫn đóng, `new_ticket_id` null, log tên lớp lỗi (không chặn việc đóng ca).
 """
@@ -355,6 +356,7 @@ _CLAIM_ERRORS: dict[str, tuple[int, str]] = {
 }  # fmt: skip
 _RAISE_ERRORS: dict[str, tuple[int, str]] = {
     "not_found": (404, NOT_FOUND), "closed": (409, ALREADY_CLOSED), "already_raised": (409, ALREADY_RAISED),
+    "taken": (409, ALREADY_CLAIMED),
 }  # fmt: skip
 
 
@@ -450,8 +452,10 @@ async def close_escalation(
     closed = await queue.close(
         req, reopen=None
     )  # (A) của D-99: tạo ticket mới SAU khi đóng (bên dưới), không trong transaction
-    if closed is None:  # thua lần đóng đồng thời (hoặc ca vừa đổi cấp)
-        raise HTTPException(409, ALREADY_CLOSED)
+    if closed is None:  # không ghi gì: người khác vừa nhận ca, hoặc thua lần đóng đồng thời (hoặc ca vừa đổi cấp)
+        cur = await queue.get(head.escalation_id)
+        taken = cur is not None and cur.closed_at is None and cur.tier == head.tier and cur.assigned_to not in (None, p.user_id)
+        raise HTTPException(409, ALREADY_CLAIMED if taken else ALREADY_CLOSED)
     out = EscalationCloseOut.model_validate(closed, from_attributes=True)
     if body.close_result == "reopened_as_new" and ticket is not None:
         new_id = await _reopen(

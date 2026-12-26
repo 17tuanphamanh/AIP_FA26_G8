@@ -66,7 +66,8 @@ def test_n2_notice_kind_by_step_table() -> None:
     """P5 (a): B10 → answer, B11 → question, B16 → rejection, B18 → result, B20 → escalation; Q3 M4: B15 (tin chờ duyệt) → result;
     bước khác → `ValueError` (E9)."""
     assert NOTICE_KIND_BY_STEP == {"B10": "answer", "B11": "question", "B16": "rejection", "B18": "result",
-                                   "B20": "escalation", "B15": "result"}  # fmt: skip
+                                   "B20": "escalation", "B15": "result",
+                                   "B12": "rejection"}  # fmt: skip  # D-104 R3A: luật cấm
     assert [notice_kind(s) for s in ("B10", "B11", "B15", "B16", "B18", "B20")] == [
         "answer", "question", "result", "rejection", "result", "escalation"]  # fmt: skip
     for bad in ("B17", "B19", "B5", ""):

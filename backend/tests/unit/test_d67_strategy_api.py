@@ -28,7 +28,7 @@ from tests.unit.test_b12_llm import _no_match, _node, _rule_match
 pytestmark = pytest.mark.asyncio
 
 ROUTE, HISTORY = "/api/admin/strategy", "/api/admin/strategy/history"
-SELECTABLE = ["rule_only", "hybrid", "hybrid_guarded"]
+SELECTABLE = ["rule_only", "hybrid"]  # D-104 R3B: `hybrid_guarded` rút khỏi vận hành
 STATE_KEYS = {"strategy", "selectable", "llm_calibrated", "eval_mode", "changed_by", "changed_at", "reason"}
 FORBIDDEN, REAUTH, SAME = {"detail": "forbidden"}, {"detail": "reauth_required"}, {"detail": "same_as_current"}
 REASON = "chạy dữ liệu thử"  # 16 ký tự
@@ -112,7 +112,7 @@ async def test_put_ok_writes_row_audit_and_returns_state() -> None:
 async def test_put_reason_length_after_strip(length: int, status: int) -> None:
     """`reason` 10–500 ký tự SAU khi cắt khoảng trắng (khoảng trắng hai đầu không tính)."""
     async with desk_env() as env:
-        r = await _put(env, await _manager(env), strategy="hybrid_guarded", reason="   " + "a" * length + " \n ")
+        r = await _put(env, await _manager(env), strategy="rule_only", reason="   " + "a" * length + " \n ")
         assert r.status_code == status, r.text
         if status == 422:
             assert r.json() == _invalid("reason")
@@ -121,7 +121,7 @@ async def test_put_reason_length_after_strip(length: int, status: int) -> None:
             assert env.strategy.rows[0].reason == "a" * length
 
 
-@pytest.mark.parametrize("value", ["llm_only", "full_auto", "manual", "", "HYBRID", None])
+@pytest.mark.parametrize("value", ["hybrid_guarded", "llm_only", "full_auto", "manual", "", "HYBRID", None])
 async def test_put_strategy_outside_selectable_422(value: Any) -> None:
     async with desk_env() as env:
         r = await _put(env, await _manager(env), strategy=value, reason=REASON)
@@ -176,11 +176,17 @@ async def test_put_reason_goes_through_privacy_guard() -> None:
 
 
 async def test_history_newest_first_strategy_from_and_truncated() -> None:
+    """D-104 R3B (sửa có chủ ý): dòng `hybrid_guarded` ghi TRƯỚC R3B (chèn thẳng vào store — PUT không nhận nữa) vẫn hiện nguyên giá trị
+    trong lịch sử, và quản lý PUT `hybrid` được để chốt lại (không 409 dù đang chạy như `hybrid`)."""
     async with desk_env() as env:
         mgr = await _manager(env)
-        for s in ("rule_only", "hybrid_guarded", "hybrid"):
-            assert (await _put(env, mgr, strategy=s, reason=f"{REASON} {s}")).status_code == 200
-            env.clock.advance(timedelta(minutes=1))
+        assert (await _put(env, mgr, strategy="rule_only", reason=f"{REASON} rule_only")).status_code == 200
+        env.clock.advance(timedelta(minutes=1))
+        env.strategy.rows.append(StrategyChange(env.strategy.rows[-1].id + 1,"hybrid_guarded", "rule_only", MANAGER_ID,
+                                                f"{REASON} cũ", env.clock.now()))  # fmt: skip
+        assert (await env.client.get(ROUTE, headers=mgr)).json()["strategy"] == "hybrid"
+        env.clock.advance(timedelta(minutes=1))
+        assert (await _put(env, mgr, strategy="hybrid", reason=f"{REASON} hybrid")).status_code == 200
         r = await env.client.get(HISTORY, headers=mgr)
         assert r.status_code == 200
         body = r.json()
@@ -253,11 +259,13 @@ async def test_eval_mode_does_not_read_db() -> None:
         assert env.h.tickets.strategies[tid] == "hybrid_guarded"
 
 
-async def test_unknown_db_value_falls_back_to_hybrid_with_warning(caplog: pytest.LogCaptureFixture) -> None:
-    """DB có giá trị ngoài RUNTIME_SELECTABLE (không được xảy ra) → KHÔNG chạy chiến lược đó: ticket `hybrid` + log cảnh báo."""
+@pytest.mark.parametrize("value", ["llm_only", "hybrid_guarded"])
+async def test_unknown_db_value_falls_back_to_hybrid_with_warning(value: str, caplog: pytest.LogCaptureFixture) -> None:
+    """DB có giá trị ngoài RUNTIME_SELECTABLE (`hybrid_guarded` ghi trước R3B; giá trị khác không được xảy ra) → KHÔNG chạy chiến lược
+    đó: ticket `hybrid` + log cảnh báo."""
     caplog.set_level(logging.WARNING, logger="app.api.strategy")
     async with desk_env() as env:
-        env.strategy.rows.append(StrategyChange(1, "llm_only", "hybrid", MANAGER_ID, REASON, datetime(2026, 10, 1, tzinfo=UTC)))
+        env.strategy.rows.append(StrategyChange(1, value, "hybrid", MANAGER_ID, REASON, datetime(2026, 10, 1, tzinfo=UTC)))
         tid = await env.create(await env.token("an.nv"))
         assert env.h.tickets.strategies[tid] == "hybrid"
         assert any("ngoài RUNTIME_SELECTABLE" in rec.getMessage() for rec in caplog.records)
@@ -267,7 +275,8 @@ async def test_unknown_db_value_falls_back_to_hybrid_with_warning(caplog: pytest
 # ---- B12 phòng thủ lớp hai + ticket con -----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("value", "eval_mode"), [("llm_only", False), ("full_auto", False), ("manual", True), ("yolo", False)])
+@pytest.mark.parametrize(("value", "eval_mode"), [("llm_only", False), ("full_auto", False), ("hybrid_guarded", False),
+                                                  ("manual", True), ("yolo", False)])  # fmt: skip
 async def test_b12_defends_unknown_ticket_strategy(value: str, eval_mode: bool, caplog: pytest.LogCaptureFixture) -> None:
     """Ticket mang chiến lược ngoài tập cho phép của chế độ (vận hành: RUNTIME_SELECTABLE; EVAL: STRATEGIES) → B12 chạy `hybrid` +
     log cảnh báo — không chạy `llm_only`/`full_auto`/giá trị lạ, không E9."""
@@ -290,13 +299,13 @@ async def test_b12_eval_mode_runs_ticket_eval_strategy() -> None:
 async def test_child_ticket_inherits_parent_strategy_and_source() -> None:
     """Ticket con kế thừa `strategy`, `source` của cha (bản giả cùng ngữ nghĩa `INSERT … SELECT` của SQL — PG: test riêng)."""
     async with desk_env(app_env="dev") as env:
-        assert (await _put(env, await _manager(env), strategy="hybrid_guarded", reason=REASON)).status_code == 200
-        an = await env.token("an.nv")
+        assert (await _put(env, await _manager(env), strategy="rule_only", reason=REASON)).status_code == 200
+        an =await env.token("an.nv")
         r = await env.client.post("/api/tickets", json={"text": "VPN không vào được"}, headers={**an, "X-Sim-Run": "1"})
         parent = r.json()["ticket_id"]
         await env.h.tickets.create_child(f"{parent}-1", parent_id=parent, redacted_request="ý 1", created_at=env.clock.now(),
                                          intents=2, intent_type="vpn")  # fmt: skip
-        assert (env.h.tickets.strategies[f"{parent}-1"], env.h.tickets.sources[f"{parent}-1"]) == ("hybrid_guarded", "sim")
+        assert (env.h.tickets.strategies[f"{parent}-1"], env.h.tickets.sources[f"{parent}-1"]) == ("rule_only", "sim")
 
 
 async def test_strategy_db_error_on_create_is_503_no_ticket() -> None:

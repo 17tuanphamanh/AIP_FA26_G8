@@ -26,13 +26,15 @@ def test_block_reasons() -> None:
     assert len(SECURITY_BLOCK_REASONS) == 2
 
 
-def test_close_reasons_eight_values() -> None:
+def test_close_reasons_nine_values() -> None:
+    """8 giá trị gốc + `rejected_by_policy` (D-104 D04, R3A — tên chờ nhóm chốt): luật cấm, không người nào từ chối."""
     assert {r.value for r in CloseReason} == {
         "resolved_user_confirmed",
         "resolved_auto_timeout_48h",
         "resolved_after_escalation",
         "resolved_after_deny_review",
         "rejected_by_approver",
+        "rejected_by_policy",
         "blocked_invalid_credentials",
         "blocked_repeated_auth_failure",
         "blocked_injection_detected",

@@ -114,7 +114,7 @@ def make(deps: NodeDeps) -> NodeFn:
                 ticket_id=ticket_id, exit_code=code,
                 reason_detail=state.get("escalation_reason_detail"),
                 handoff_note=note.model_dump(),
-                is_deny_case=is_deny_case(code), created_at=now,
+                is_deny_case=is_deny_case(code, state.get("escalation_reason_detail")), created_at=now,
             )  # fmt: skip
             # Q3 M5: câu theo `escalation_reason_detail` nếu mã khai báo (E5), không thì câu mặc định của mã
             # D-76: cờ ENABLE_IT_HELP bật → câu có vế "hướng dẫn sự cố IT thường gặp" nếu mã khai (hiện chỉ E1)

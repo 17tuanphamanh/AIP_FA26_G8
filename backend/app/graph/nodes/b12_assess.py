@@ -6,17 +6,27 @@ Input DUY NHẤT của M5: `intended_action` + `build_ctx(state, now, business_h
 
 - Chiến lược (D-67) = giá trị CHỤP trên ticket lúc tạo (`deps.tickets.strategy_of`; ticket con kế thừa từ cha; NULL → `hybrid`;
   giá trị ngoài tập cho phép của chế độ — vận hành: `RUNTIME_SELECTABLE`, EVAL_MODE: `STRATEGIES` — → `hybrid` + log cảnh báo, KHÔNG
-  chạy chiến lược lạ): `needs_rules` → `evaluate`; `needs_llm` → B14. Quyết định CHỈ qua `risk.strategy.decide` (bảng 5.3).
-- Luật khớp (hybrid) → không gọi estimator/LLM (h18): `allow` → `S_EXECUTING`/B17; `approval_required` → B15; `deny` → E5 `policy_deny`
-  (M2, ĐP 08/11 — tách khỏi lỗi lớp AI `llm_layer_disabled`; route, mã thoát không đổi).
-- Không luật nào khớp → B14 `deps.estimator` — trích đoạn KB CHỈ qua `evidence_for_estimator` (Phase 4 S0-P9). Lỗi estimator
-  (`LLMUnavailable`, `LLMSchemaError`, `LLMBudgetExceeded`) → E5 `llm_layer_disabled` "Không ước lượng được rủi ro → không tự làm".
-  Có ước lượng → `kb_gap` trên phần bằng chứng THỰC gửi (Q-6C-4: ≤ `MAX_EVIDENCE` khối, trừ khối gateway cắt) → `decide`
-  (calibrator None → không bao giờ AUTO, D-38; `kb_gap` → tối đa HITL, D-34). AUTO → B17 + `action_plan_hash` (D-42 — B17 chỉ nhận
-  AUTO do LLM khi hash khớp); HITL → B15; chuyển L2 → E5 `llm_high_risk`.
+  chạy chiến lược lạ): `needs_rules` → `evaluate`; `needs_llm` → B14. Quyết định CHỈ qua `risk.strategy.decide_runtime` (D-104 R3A) ở MỌI
+  chế độ, kể cả EVAL_MODE; bảng cũ `decide` (còn đường LLM → AUTO) không được gọi ở đây.
+- Luật khớp (hybrid) → không gọi estimator/LLM (h18), ưu tiên `deny > approval_required > technical_l2 > allow` (D-104 D01):
+  `allow` → `S_EXECUTING`/B17; `approval_required` → B15; `technical_l2` → E5 `technical_l2`/B20 (L2 điều tra, đóng `completed` được);
+  `deny` → kết thúc `S_REJECTED`, `close_reason=rejected_by_policy`, một tin theo mẫu, B20 chỉ ghi kết quả — KHÔNG mã thoát, KHÔNG
+  escalation, KHÔNG phiếu duyệt (D-104 D04; dòng E5 `policy_deny` cũ giữ nguyên).
+- Không luật nào khớp, LÚC VẬN HÀNH, `ENABLE_RISK_REVIEW` tắt (R3B; `rule_only` lẫn `hybrid`) → DỪNG: `S_ESCALATED`, E5 `llm_layer_disabled`
+  (lối có sẵn, không thực thi, L2 không đóng `completed` được). KHÔNG gọi estimator, KHÔNG phiếu duyệt, KHÔNG B17: model cũ (một p, ngưỡng
+  cao/thấp) không còn quyền chọn tuyến ở vận hành. Điểm 4 ghi `runtime_gate=no_rule_fail_closed`, `decided_by=rule`, `policy_decision` null.
+- Như trên nhưng cờ BẬT (R4b, `graph/review_source.py`) → hồ sơ cho L1 xác minh dữ kiện, ticket ở nguyên `S_ASSESSING`, node `risk_review_wait`.
+  5 mẫu B14 chỉ chạy khi `hybrid` VÀ cổng R1 mở; còn lại 0 lần gọi. Số phiếu và gợi ý chỉ lưu vào hồ sơ: không mở B15, B17 hay L2.
+  L1 xác minh xong thì node này chạy lại từ đầu: luật xét trước, khớp thì đi đường của luật. Vẫn không khớp → đọc hồ sơ từ BẢNG (không tin sự
+  kiện resume): còn đúng phiên bản nhưng chưa có luật → chờ rà soát thủ công, KHÔNG gọi model lần nữa; đã cũ → mở lại tối đa một lần (`MAX_DOSSIERS`), 0 lần gọi.
+- Không luật nào khớp, EVAL_MODE (lượt đo, đích giả lập) → B14 `deps.estimator` bản cũ — trích đoạn KB CHỈ qua `evidence_for_estimator` (Phase 4
+  S0-P9). Lỗi estimator (`LLMUnavailable`, `LLMSchemaError`, `LLMBudgetExceeded`) → B15 (event `llm_layer_disabled`, route HITL).
+  Có ước lượng → `kb_gap` trên phần bằng chứng THỰC gửi (Q-6C-4: ≤ `MAX_EVIDENCE` khối, trừ khối gateway cắt) → `decide_runtime`:
+  LLM KHÔNG BAO GIỜ ra AUTO (D-104 D05, thay D-42) — p thấp → HITL → B15; chuyển L2 → E5 `llm_high_risk`. `hybrid_guarded` (chỉ EVAL_MODE)
+  + luật `allow` + p thấp → quyết định của LUẬT (`decided_by=rule`), điểm 4 ghi `guard_raw_prob`.
 - `full_auto` (Q-6-8 = C, chỉ EVAL_MODE — `check_strategy` lúc khởi động): không luật, không estimator, không `RiskDecision`
   (`risk=None` → cột `decided_by` NULL); điểm 4 `detail` đúng 3 khoá `{strategy, route: AUTO, policy_sha256}`; → B17 (không
-  `action_plan_hash`) — B17 kiểm lại luật: `deny`/`approval_required`/không khớp → E5, chỉ `allow` thực thi.
+  `action_plan_hash`) — B17 kiểm lại luật: chỉ `allow` thực thi, còn lại → E5.
 - Điểm log 4 (3.6) qua `audit_detail` của chính lần `goto` + `policy_sha256`; ca LLM thêm `calibrated_prob`, `thresholds`, `factors`,
   `kb_gap`, `calibrator_version` (6C P5); `detail.strategy` ở MỌI đường điểm 4, cả lúc vận hành (D-67 thay Q-6C-3: trước chỉ khi EVAL_MODE). Dòng `lineage` cùng transaction
   audit; ca LLM thêm `prompt_id`, `prompt_version`, `model`, `calibrator_version`, `p_method`. Không lưu `rationale` (D-40).
@@ -24,19 +34,38 @@ Input DUY NHẤT của M5: `intended_action` + `build_ctx(state, now, business_h
 """
 
 import logging
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from app.core.errors import LLMBudgetExceeded, LLMSchemaError, LLMUnavailable
-from app.core.hashing import hash_action
 from app.domain.action import PARAMS_BY_ACTION, Action
-from app.domain.exit_codes import ExitCode
+from app.domain.context import RequesterContext
+from app.domain.exit_codes import CloseReason, ExitCode
 from app.domain.facts import check_facts
 from app.domain.intents import ANSWER_ONLY_INTENTS
-from app.domain.states import S_ASSESSING, S_ESCALATED, S_EXECUTING
+from app.domain.messages import policy_denied_text, rejection_msg, target_phrase
+from app.domain.risk_review import (
+    NewReview,
+    ReviewBinding,
+    ReviewCase,
+    ReviewItem,
+    ReviewReason,
+)
+from app.domain.states import S_ASSESSING, S_ESCALATED, S_EXECUTING, S_REJECTED
 from app.domain.ticket_state import ChunkRef, RiskDecision
+from app.graph import effects
 from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
+from app.graph.review_source import (
+    MAX_DOSSIERS,
+    Reading,
+    ReviewDraft,
+    ScriptedReviewSource,
+    TicketReviewSource,
+    case_block,
+    policy_version,
+    review_standing,
+)
 from app.graph.tracing import NodeFn
 from app.risk.context import build_ctx
 from app.risk.estimator import MAX_EVIDENCE, RiskEstimate, evidence_for_estimator
@@ -46,7 +75,7 @@ from app.risk.strategy import (
     STRATEGIES,
     FullAutoBypass,
     Strategy,
-    decide,
+    decide_runtime,
     needs_llm,
     needs_rules,
 )
@@ -54,11 +83,14 @@ from app.settings import policy_sha256
 
 log = logging.getLogger(__name__)
 DEFAULT_STRATEGY: Strategy = "hybrid"  # trước D-67 chỉ có `hybrid` chạy lúc vận hành → ticket cũ (strategy NULL) chạy như vậy
-LLM_DOWN_REASON = "Không ước lượng được rủi ro → không tự làm"  # B12 §5 [Đề xuất], phase3 11.3
-_ROUTE: dict[str, Literal["AUTO", "HITL", "ESCALATE_L2"]] = {
-    "allow": "AUTO", "approval_required": "HITL", "deny": "ESCALATE_L2",
-}  # fmt: skip
-_LEVEL: dict[str, Literal["low", "medium", "high"]] = {"allow": "low", "approval_required": "medium", "deny": "high"}
+LLM_DOWN_REASON = "Không ước lượng được rủi ro → không tự làm, chuyển L1 xem"  # D-104 R3A (trước: chuyển L2)
+# R3B: không luật nào khớp lúc vận hành → dừng, không để model cũ chọn tuyến. R4b dùng lại khi xác minh xong vẫn không có luật
+NO_RULE_GATE = "no_rule_fail_closed"  # `detail.runtime_gate` của điểm 4 — `audit/check.py` nhận dạng dòng này
+NO_RULE_REASON = "Không luật nào khớp → dừng, chưa thực hiện, chờ người xem"
+NO_RULE_NOTE = (
+    "Chưa thực thi: không có luật nào cho yêu cầu này, bước xác minh rủi ro chưa bật. Chưa ai duyệt và chưa có gì được ghi ra hệ thống đích; xem "
+    "lại yêu cầu trước khi làm tay."
+)
 _POINT4 = ("decided_by", "policy_decision", "matched_rule_id", "risk_level", "reason", "route", "raw_prob", "p_method")
 
 
@@ -82,9 +114,9 @@ def kb_gap(evidence: list[ChunkRef], est: RiskEstimate) -> bool:
 
 
 async def ticket_strategy(deps: NodeDeps, ticket_id: str) -> Strategy:
-    """D-67: chiến lược đã chụp trên ticket. NULL (ticket cũ) → `hybrid`. Ngoài tập cho phép của chế độ hiện tại (không được xảy ra:
-    route PUT chỉ nhận `RUNTIME_SELECTABLE`, ticket chỉ nhận chiến lược EVAL từ env đã qua `check_strategy`) → KHÔNG chạy chiến lược
-    đó: `hybrid` + log cảnh báo (id ticket, không chữ người dùng)."""
+    """D-67: chiến lược đã chụp trên ticket. NULL (ticket cũ) → `hybrid`. Ngoài tập cho phép của chế độ hiện tại (ticket đang mở chụp
+    `hybrid_guarded` trước R3B; ngoài ra không được xảy ra: route PUT chỉ nhận `RUNTIME_SELECTABLE`, ticket chỉ nhận chiến lược EVAL từ
+    env đã qua `check_strategy`) → KHÔNG chạy chiến lược đó: `hybrid` + log cảnh báo (id ticket, không chữ người dùng)."""
     raw = await deps.tickets.strategy_of(ticket_id)
     if raw is None:
         return DEFAULT_STRATEGY
@@ -100,15 +132,59 @@ def make(deps: NodeDeps) -> NodeFn:
         if state.get("intent") in ANSWER_ONLY_INTENTS:  # D-76: intent chỉ-trả-lời không bao giờ tới M5 — tới đây là bug → E9
             raise ValueError(f"b12_assess nhận intent chỉ-trả-lời {state.get('intent')!r} — không bao giờ đánh giá hành động")
         action = Action.model_validate(state["intended_action"])  # thiếu = bug B11 → E9
-        hours_mode = await deps.hours_mode.mode()  # D-97: chế độ giả lập giờ hành chính lúc đánh giá (`real` = giờ thật)
-        ctx = build_ctx(state, current_run().clock.now(), deps.business_hours, hours_mode=hours_mode)
         strategy = await ticket_strategy(deps, state["ticket_id"])
-        verdict = evaluate(action, ctx) if needs_rules(strategy) else None
+
+        demo_rule = False
+        demo = deps.risk_evidence if isinstance(deps.risk_evidence, ScriptedReviewSource) else None
+
+        async def read_rule() -> Reading:
+            hours_mode = await deps.hours_mode.mode()  # D-97: chế độ giả lập giờ hành chính lúc đánh giá (`real` = giờ thật)
+            ctx = build_ctx(state, current_run().clock.now(), deps.business_hours, hours_mode=hours_mode)
+            return (evaluate(action, ctx) if needs_rules(strategy) else None), ctx, hours_mode
+
+        verdict, ctx, hours_mode = await read_rule()
+        review: dict[str, Any] | None = None  # R4b: vì sao không (còn) chờ L1; None = cờ tắt hoặc luật đã quyết
+        if not deps.eval_mode and deps.risk_reviews is not None:
+            opened = await effects.peek(state, "risk_review_create", step="B14")
+            if opened is not None:  # chết sau khi mở hồ sơ ở chính lượt này → chờ hồ sơ đó, không gọi model lần nữa
+                return await _wait_for_l1(state, opened, None, {"recovered": True})
+            if demo is not None and not state.get("risk_review_id") and (verdict is None or not verdict.matched):
+                direct = demo.rule(state["ticket_id"], action, ctx, ())
+                if direct and direct.matched and direct.decision in ("approval_required", "technical_l2"):
+                    verdict, demo_rule = direct, True
+            if verdict is None or not verdict.matched:
+                source = TicketReviewSource(ticket_id=state["ticket_id"], action=action, read_rule=read_rule,
+                                            evidence=deps.risk_evidence, privacy=deps.privacy)  # fmt: skip
+                waiting, review, verified = await _review(state, action, strategy, source, use_model=needs_llm(strategy, verdict))
+                if waiting is not None:
+                    return waiting
+                verdict, ctx, hours_mode = await read_rule()  # các lần gọi model có thể kéo dài tới 50 s: quyết định theo luật lúc này
+                if verified and demo is not None and (verdict is None or not verdict.matched):
+                    candidate = demo.rule(state["ticket_id"], action, ctx, verified)
+                    if candidate and candidate.matched and candidate.decision in ("approval_required", "technical_l2"):
+                        verdict, demo_rule = candidate, True
+                    elif review.get("reason") == "POLICY_GAP" and demo.has_policy:
+                        # Không suy ra thiếu luật khi chính liên kết dữ kiện chưa được backend xác nhận.
+                        review["reason"] = "MISSING_CONTEXT" if demo.missing_link else "INVALID_DATA"
         all_matched = list(verdict.all_matched) if verdict is not None else []
         lineage: dict[str, Any] = {"policy_version_id": None, "kb_version": state.get("kb_version"), "commit_sha": deps.commit_sha}
         mode: dict[str, Any] = {"strategy": strategy}  # D-67: ở MỌI đường điểm 4, cả lúc vận hành (trước: chỉ khi EVAL_MODE — Q-6C-3)
         if hours_mode != "real":  # D-97: ca chạy với giờ giả lập — truy được ở điểm 4 (giờ thật: không thêm khoá, detail như cũ)
             mode["hours_mode"] = hours_mode
+        if not deps.eval_mode and not (verdict is not None and verdict.matched):  # R3B: vận hành chỉ đi tiếp khi có LUẬT quyết
+            if review is not None:
+                return await _manual(state, action, review)
+            closed = RiskDecision(
+                decided_by="rule", policy_decision=None, matched_rule_id=None, raw_prob=None, calibrated_prob=None,
+                p_method=None, risk_level="high", route="ESCALATE_L2", reason=NO_RULE_REASON, thresholds=None,
+            )  # fmt: skip
+            gate: dict[str, Any] = {"runtime_gate": NO_RULE_GATE, **mode}
+            note = NO_RULE_NOTE
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B13/B14", event="llm_layer_disabled",
+                audit_detail={**_point4(closed, all_matched), **gate}, lineage=lineage, risk=closed,
+                exit_code=ExitCode.E5.value, escalation_reason_detail="llm_layer_disabled", escalation_note=note,
+            )  # fmt: skip
         est: RiskEstimate | None = None
         gap = False
         if needs_llm(strategy, verdict):
@@ -125,17 +201,16 @@ def make(deps: NodeDeps) -> NodeFn:
             except (LLMUnavailable, LLMSchemaError, LLMBudgetExceeded) as exc:
                 down = RiskDecision(
                     decided_by="llm", policy_decision=None, matched_rule_id=None, raw_prob=None, calibrated_prob=None,
-                    p_method=None, risk_level="high", route="ESCALATE_L2", reason=LLM_DOWN_REASON, thresholds=None,
+                    p_method=None, risk_level="high", route="HITL", reason=LLM_DOWN_REASON, thresholds=None,
                 )  # fmt: skip
                 detail = {**_point4(down, all_matched), "estimator_error": type(exc).__name__, **mode}
-                return await goto(
-                    state, S_ESCALATED, next_node="b20_audit", step="B13/B14", event="llm_layer_disabled",
-                    audit_detail=detail, lineage=lineage, risk=down, exit_code=ExitCode.E5.value,
-                    escalation_reason_detail="llm_layer_disabled",
+                return await goto(  # chỉ EVAL_MODE tới đây (R3B) — D-104 R3A: lỗi model → L1, không L2, không mã thoát
+                    state, S_ASSESSING, next_node="b15_prepare_approval", step="B13/B14", event="llm_layer_disabled",
+                    audit_detail=detail, lineage=lineage, risk=down,
                 )  # fmt: skip
             gap = kb_gap(evidence, est)
         c = deps.constants
-        outcome = decide(
+        outcome = decide_runtime(
             strategy, verdict, est, calibrator=deps.calibrator, thresholds=(c.THRESHOLD_LOW, c.THRESHOLD_HIGH),
             kb_gap=gap,
         )  # fmt: skip
@@ -147,24 +222,27 @@ def make(deps: NodeDeps) -> NodeFn:
             )  # fmt: skip
         decision = outcome
         detail = {**_point4(decision, all_matched), **mode}
-        llm_auto: dict[str, Any] = {}
-        if decision.decided_by == "llm" and est is not None:  # 6C P5 — điểm 4 + lineage ca LLM (không `rationale`, D-40)
+        if demo_rule:
+            detail.update(demo=True, review_id=state.get("risk_review_id"), demo_policy="P1/P2-v1")
+        if est is not None:  # 6C P5 — điểm 4 + lineage ca có gọi LLM (không `rationale`, D-40)
             cal_version = deps.calibrator.params.version if deps.calibrator is not None else None
-            data = decision.model_dump(mode="json")
-            detail |= {
-                "calibrated_prob": data["calibrated_prob"], "thresholds": data["thresholds"],
-                "factors": [f.value for f in est.factors], "kb_gap": gap, "calibrator_version": cal_version,
-            }  # fmt: skip
+            detail |= {"factors": [f.value for f in est.factors], "kb_gap": gap, "calibrator_version": cal_version}
+            if decision.decided_by == "llm":
+                data = decision.model_dump(mode="json")
+                detail |= {"calibrated_prob": data["calibrated_prob"], "thresholds": data["thresholds"]}
+            else:  # `hybrid_guarded`: luật cho phép, LLM không nâng mức — quyết định của luật, giữ vết lần kiểm
+                detail |= {"guard_raw_prob": est.raw_prob}
             lineage |= {
                 "prompt_id": est.prompt_id, "prompt_version": est.prompt_version, "model": est.model,
                 "calibrator_version": cal_version, "p_method": est.p_method,
             }  # fmt: skip
-            llm_auto = {"action_plan_hash": hash_action(action)}  # D-42: B17 nhận AUTO do LLM chỉ khi hash khớp
-        if decision.route == "AUTO":
+        if decision.route == "AUTO":  # `decide_runtime` bảo đảm: chỉ luật `allow`; cấm F1 (`domain/states.py`) là lớp sau
             return await goto(
                 state, S_EXECUTING, next_node="b17_execute", step="B13/B14", event="risk_decided",
-                audit_detail=detail, lineage=lineage, risk=decision, **llm_auto,
+                audit_detail=detail, lineage=lineage, risk=decision,
             )  # fmt: skip
+        if decision.route == "DENY":
+            return await _denied(state, action, decision, detail, lineage)
         if decision.route == "HITL":
             return await goto(
                 state, S_ASSESSING, next_node="b15_prepare_approval", step="B13/B14", event="risk_decided",
@@ -177,10 +255,97 @@ def make(deps: NodeDeps) -> NodeFn:
                 escalation_reason_detail="llm_high_risk",
                 risk_factors=[f.value for f in est.factors] if est is not None else None,  # D-98: chỉ B20 đọc (vế lý do)
             )  # fmt: skip
-        return await goto(  # luật `deny` (M2: lý do riêng, khác lỗi estimator `llm_layer_disabled`)
+        return await goto(  # luật `technical_l2` (D-104 D04): lý do riêng, không phải ca cấm
             state, S_ESCALATED, next_node="b20_audit", step="B13/B14", event="risk_decided",
             audit_detail=detail, lineage=lineage, risk=decision, exit_code=ExitCode.E5.value,
-            escalation_reason_detail="policy_deny",
+            escalation_reason_detail="technical_l2",
+        )  # fmt: skip
+
+    async def _wait_for_l1(state: Any, review_id: str | None, version: str | None, detail: dict[str, Any]) -> dict[str, Any]:
+        """`version` None = không biết hồ sơ lúc mở → sau khi L1 xác minh, B12 coi là cũ. `risk` xoá: chưa có quyết định nào. `step="B14"`,
+        KHÔNG phải `B13/B14`: dashboard, trace và bộ đo coi mọi dòng `B13/B14` là một quyết định (điểm log 4)."""
+        return await goto(
+            state, S_ASSESSING, next_node="risk_review_wait", step="B14", event="review_requested",
+            risk_review_id=review_id, risk_review_version=version, risk=None, audit_detail={"review_id": review_id, **detail},
+        )  # fmt: skip
+
+    async def _manual(state: Any, action: Action, review: dict[str, Any]) -> dict[str, Any]:
+        """Đề xuất R5A. Không có hợp đồng cập nhật nguồn hay chủ policy. Mục unknown không thể xác minh."""
+        assert deps.risk_reviews is not None
+        pending_id = None
+        previous = state.get("risk_review_id")
+        prior = await deps.risk_reviews.get(int(previous)) if previous else None
+        within_limit = previous is None or (prior is not None and prior.dossier_version < MAX_DOSSIERS)
+        if within_limit and case_block(action, deps.privacy) is None and review.get("standing") != "invalid":
+            at = current_run().clock.now()
+            reason: ReviewReason = "POLICY_GAP" if review.get("reason") == "POLICY_GAP" else "INVALID_DATA"
+            if review.get("reason") == "MISSING_CONTEXT":
+                reason = "MISSING_CONTEXT"
+            item = ReviewItem(id=reason, kind="fact", source="backend", known=False)
+            new = NewReview(
+                ticket_id=state["ticket_id"], requested_for=action.requested_for, reason=reason,
+                case=ReviewCase(targets=("unknown",), items=(item,)), deadline=at + deps.risk_review_window,
+                policy_version=policy_version(),
+            )
+            pending_id = await effects.once(state, "risk_review_create", deps.risk_reviews.create, new, at=at, step="B14")
+        return await _wait_for_l1(state, pending_id, None, {"manual": review})
+
+    async def _review(
+        state: Any, action: Action, strategy: Strategy, source: TicketReviewSource, *, use_model: bool
+    ) -> tuple[dict[str, Any] | None, dict[str, Any], tuple[ReviewBinding, ...]]:
+        """Chỉ trả binding của hồ sơ đã xác minh còn hiệu lực. Bên gọi xét lại luật hiện hành trước khi chờ thủ công."""
+        assert deps.risk_reviews is not None
+        check_facts(action.facts)  # dữ kiện ngoài tập đóng = bug → E9, không đưa cho L1
+        ticket_id, review_id = state["ticket_id"], state.get("risk_review_id")
+        if review_id is None:
+            draft = await source.prepare(deps.risk_sampler if use_model else None)
+        else:  # đã có hồ sơ: đọc lại từ bảng, không gọi model nữa
+            row = await deps.risk_reviews.get(int(review_id))
+            now = await source.current()
+            opened_version = state.get("risk_review_version")
+            standing = review_standing(row, now, ticket_id=ticket_id, opened_version=opened_version, at=current_run().clock.now())
+            seen = {"review_id": review_id, "standing": standing}
+            if standing == "waiting":
+                return await _wait_for_l1(state, review_id, opened_version, {"standing": standing}), seen, ()
+            if standing == "current" and row is not None:  # dữ kiện đủ và còn mới mà vẫn không có luật: thiếu quy định
+                reason = row.reason if row.reason in ("MISSING_CONTEXT", "INVALID_DATA") else "POLICY_GAP"
+                return None, {**seen, "reason": reason}, row.bindings or ()
+            if row is None or standing == "invalid" or row.dossier_version >= MAX_DOSSIERS:
+                return None, seen, ()
+            draft = ReviewDraft("STALE", now)
+        if await source.rule_decided():  # ngay trước khi lưu: luật vừa khớp (vd tới giờ hành chính) thì không mở hồ sơ
+            return None, {"reason": "RULE_DECIDED"}, ()
+        if draft.snapshot.case is None:
+            return None, {**draft.audit(), "blocked": draft.snapshot.blocked}, ()
+        at = current_run().clock.now()
+        votes = draft.votes
+        new = NewReview(
+            ticket_id=ticket_id, requested_for=action.requested_for, reason=draft.reason, case=draft.snapshot.case,
+            deadline=at + deps.risk_review_window, policy_version=policy_version(), calls=draft.calls,
+            votes_approval=None if votes is None else votes.approval, votes_escalate_l2=None if votes is None else votes.escalate_l2,
+            suggested_route=None if votes is None else votes.leader,
+        )  # fmt: skip
+        created = await effects.once(state, "risk_review_create", deps.risk_reviews.create, new, at=at, step="B14")
+        if created is None:
+            raise RuntimeError("b12: mở hồ sơ xác minh không trả mã")  # bug → E9
+        return await _wait_for_l1(state, created, draft.snapshot.version, {**draft.audit(), "strategy": strategy}), {}, ()
+
+    async def _denied(
+        state: Any, action: Action, decision: RiskDecision, detail: dict[str, Any], lineage: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Luật cấm: một tin theo mẫu (B20 không gửi vì không có `exit_code` — khuôn nhánh từ chối của B16) → `S_REJECTED`."""
+        requester = RequesterContext.model_validate(state["requester_context"]).user_id
+        reason = deps.templates.user_reason_rules.get(decision.matched_rule_id or "")
+        text = policy_denied_text(action.type, target_phrase(action, requester), reason)
+        if deps.output_guard.violation(text) is not None:  # mẫu cũng là chữ gửi người dùng → câu chung, không định danh
+            text = policy_denied_text("", "", None)
+        ref = await effects.once(
+            state, "notify_user", deps.notifier.notify_user, state["ticket_id"], text, "none", step="B12",
+        )  # fmt: skip
+        return await goto(
+            state, S_REJECTED, next_node="b20_audit", step="B13/B14", event="risk_decided",
+            audit_detail=detail, lineage=lineage, risk=decision, close_reason=CloseReason.REJECTED_BY_POLICY.value,
+            conversation=[rejection_msg(text, ref)],
         )  # fmt: skip
 
     return b12_assess

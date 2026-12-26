@@ -20,6 +20,15 @@ describe("M2: nhãn kết thúc E5 theo lý do", () => {
     expect(exitNhan({ exit_code: "E5", reason_detail: "policy_deny" })).toMatchObject({ nhan: CAM, ma: "E5" });
   });
 
+  it("D-104 R3: E5 + technical_l2 → cần điều tra (khác nhãn cấm); từ chối theo chính sách có nhãn", () => {
+    const KY_THUAT = "Cần kỹ thuật viên điều tra nguyên nhân";
+    expect(exitNhan({ exit_code: "E5", reason_detail: "technical_l2" })).toMatchObject({ nhan: KY_THUAT, ma: "E5" });
+    expect(nhanIT("ly_do", "technical_l2")).toStrictEqual({ nhan: KY_THUAT, ma: "technical_l2" });
+    expect(maKetThuc("E2", "technical_l2")).toBe(MA_KET_THUC.E2);
+    expect(nhanIT("huong_xu_ly", "DENY")).toStrictEqual({ nhan: "Từ chối theo chính sách", ma: "DENY" });
+    expect(nhanIT("ly_do", "rejected_by_policy")).toStrictEqual({ nhan: "Bị từ chối theo chính sách", ma: "rejected_by_policy" });
+  });
+
   it("E5 lý do khác / không lý do → nhãn E5 chung như cũ; lý do trên mã khác không đổi nhãn mã đó", () => {
     for (const reason of [null, undefined, "llm_high_risk", "recheck_failed", "approval_target_unverified"]) {
       expect(maKetThuc("E5", reason)).toBe(MA_KET_THUC.E5);
@@ -29,7 +38,7 @@ describe("M2: nhãn kết thúc E5 theo lý do", () => {
   });
 
   it("chữ nhãn và gợi ý không lộ tên lỗi nội bộ", () => {
-    for (const reason of ["llm_layer_disabled", "policy_deny"]) {
+    for (const reason of ["llm_layer_disabled", "policy_deny", "technical_l2"]) {
       const n = maKetThuc("E5", reason);
       expect(n).not.toBeNull();
       expect(n?.nhan).not.toMatch(DANG_NOI_BO);

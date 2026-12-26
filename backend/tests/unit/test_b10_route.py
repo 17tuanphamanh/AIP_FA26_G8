@@ -39,7 +39,7 @@ from app.rag.models import EvidenceBlock, RetrievalSystemError
 from tests.fakes.graph import Crash, GraphHarness
 from tests.fakes.identity import SESSION
 from tests.fakes.kb import FIXTURE_KB
-from tests.fakes.kb_index import KBV, chunk_ref, fixture_chunks, fixture_rag
+from tests.fakes.kb_index import COLL, KBV, chunk_ref, fixture_chunks, fixture_rag
 from tests.fakes.llm import Gateway, make_gateway
 from tests.fakes.rag import FakeRag
 from tests.fixtures.llm.vpn import vpn_scripts
@@ -325,6 +325,70 @@ async def test_expand_system_error_is_e2_rag_system_error() -> None:
 
 async def _raise_expand(*_: Any, **__: Any) -> list[EvidenceBlock]:
     raise RetrievalSystemError("expand", 2, kb_version=KBV)
+
+
+# ---- A-03: khối bằng chứng rỗng không phải căn cứ, kể cả khi anchor hợp lệ -----------------------------------------
+
+
+@pytest.mark.parametrize(("text", "tokens"), [("", 0), ("", 50), (" \n\t", 50), ("nội dung", 0), ("nội dung", -1)])
+@pytest.mark.asyncio
+async def test_empty_evidence_block_cannot_deflect_even_with_valid_anchor(text: str, tokens: int) -> None:
+    h, gw = _env(evidence=[_block(c, text, tokens) for c in TOP], answer=[_answer([TOP[0].chunk_id])])
+    out = await _node(h)
+    assert (out["status"], out["exit_code"], out["escalation_reason_detail"]) == (S_ESCALATED, "E3", "no_grounding")
+    row = _only(h)
+    assert (row["event"], row["detail"]["evidence_blocks"]) == ("no_evidence", 0)
+    assert gw.llm.calls_for("b10_answer") == []
+    _nothing_sent(h)
+
+
+@pytest.mark.asyncio
+async def test_empty_evidence_block_is_dropped_and_its_anchor_cannot_be_cited() -> None:
+    """Một khối tốt + một khối rỗng: LLM chỉ thấy khối tốt, trích anchor của khối rỗng → E3."""
+    h, gw = _env(evidence=[_block(TOP[0]), _block(TOP[1], "", 0)], answer=[_answer([TOP[1].chunk_id])])
+    out = await _node(h)
+    assert (out["exit_code"], out["escalation_reason_detail"]) == ("E3", "invalid_citation")
+    [call] = gw.llm.calls_for("b10_answer")
+    assert [b.anchor_chunk_id for b in call.variables["evidence"]] == [TOP[0].chunk_id]
+    _nothing_sent(h)
+
+
+@pytest.mark.parametrize("steps", [None, [], ["", "  "]])
+@pytest.mark.asyncio
+async def test_blank_answer_with_valid_citation_cannot_deflect(steps: list[str] | None) -> None:
+    """LLM trích đúng anchor nhưng không viết gì: tin gửi đi chỉ còn "Nguồn:" → coi như không trả lời được."""
+    h, _ = _env(answer=[_answer([TOP[0].chunk_id], markdown=" \n ", steps=steps)])
+    out = await _node(h)
+    assert (out["status"], out["exit_code"], out["escalation_reason_detail"]) == (S_ESCALATED, "E3", "no_grounding")
+    assert (_only(h)["event"], _only(h)["detail"]["citation"]) == ("cannot_answer", "no_grounding")
+    _nothing_sent(h)
+
+
+@pytest.mark.asyncio
+async def test_steps_without_lead_text_still_answer() -> None:
+    h, _ = _env(answer=[_answer([TOP[0].chunk_id], markdown="", steps=["Mở ABC Connect"])])
+    assert (await _node(h))["status"] == S_CONFIRMING
+
+
+@pytest.mark.parametrize("fault", ["anchor_gone", "acl_tightened"])
+@pytest.mark.asyncio
+async def test_anchor_lost_between_retrieve_and_expand_is_e2(fault: str) -> None:
+    """`expand` THẬT trên index đã mất anchor sau B8 → E2 `rag_system_error`, không viết câu trả lời, không gửi tin."""
+    clock = FakeClock()
+    rag = await fixture_rag(["KB-VPN-001#v1#1"], clock)
+    if fault == "anchor_gone":
+        [anchor] = [p for p in rag.index._coll(COLL).points if p.id == "KB-VPN-001#v1#1"]
+        rag.index._coll(COLL).points.remove(anchor)
+    else:
+        assert rag.index.edit_doc(COLL, "KB-VPN-001", sensitivity="restricted") > 0
+    gw = make_gateway(vpn_scripts(need="info"), clock=clock)  # type: ignore[arg-type]
+    h = GraphHarness(clock=clock, llm=gw.client, rag=rag)  # type: ignore[arg-type]
+    out = await _node(h, _state(retrieved=list(rag.top)))
+    assert (out["status"], out["exit_code"], out["escalation_reason_detail"], out["retrieval_error"]) == (
+        S_ESCALATED, "E2", "rag_system_error", "expand",
+    )  # fmt: skip
+    assert gw.llm.calls_for("b10_answer") == []
+    _nothing_sent(h)
 
 
 # ---- output guard ở node (P4, M-3g-6, M-3g-16): chặn TRƯỚC khi gửi — 0 tin, 0 hạn, 0 lineage ------------------------

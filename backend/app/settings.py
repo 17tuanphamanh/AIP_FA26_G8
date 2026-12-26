@@ -224,6 +224,10 @@ class Settings(BaseSettings):
     # D-79 (11/11, bản nộp main — lô Q13b): "Hỏi tiếp" sau khi ticket đã kết thúc — ticket MỚI kèm `follows_ticket_id`, B3 nhận một dòng
     # gợi ý dựng từ cột đóng của ticket cũ. Tắt → API từ chối `follows_ticket_id` (422), `can_follow_up` luôn false (FE ẩn ô nhập).
     enable_session_memory: bool = True
+    # D-104 (nhánh m5-rework, R2 + R4b): node chờ L1 xác minh dữ kiện + API `/api/risk-reviews`; B12 đưa ca không luật nào khớp vào đây.
+    # Trước khi R5 xanh chỉ bật được ở APP_ENV dev/test (`require_dev_fakes`). Tắt khi còn ca đang chờ → checkpoint nằm ở node không còn trong đồ thị.
+    enable_risk_review: bool = False
+    risk_review_hours: int = Field(default=24, ge=1)  # hạn L1 xác minh, tách khỏi hạn duyệt; quá hạn ticket VẪN chờ
 
     # ---- Cờ thực nghiệm ----
     eval_mode: bool = False
@@ -791,7 +795,7 @@ class CodeTemplate(BaseModel):
 class EscalationTemplates(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    deny_warning: str = Field(min_length=1)  # nối vào next_for_l2 với MỌI E5 (2b-Q4)
+    deny_warning: str = Field(min_length=1)  # nối vào next_for_l2 với MỌI E5 (2b-Q4) trừ `technical_l2` (D-104 R3A)
     codes: dict[ExitCode, CodeTemplate]
     # D-98 (17/11): vế "Lý do chính: …" B20 nối vào tin E5 cho người dùng. Yếu tố B14 (ca `llm_high_risk`) và luật deny (ca
     # `policy_deny`) → câu thường; mã không khai → không nêu (vd `no_policy_evidence`, `routine_low_risk`: không phải lý do với người dùng).

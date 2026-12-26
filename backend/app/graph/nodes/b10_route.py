@@ -9,10 +9,11 @@
    có `grounding = {top_score, above_threshold, kb_gap}` (M9: chỉ số "yêu cầu hành động thiếu KB").
 2. `expand_for_answer(top-5 ĐẠT NGƯỠNG — R2 soát 12/11)` trên CÙNG `kb_version` đã ghim ở B8 (D-24) — `RetrievalSystemError` → E2
    `rag_system_error`. Đoạn dưới `RETRIEVAL_THRESHOLD` bị bỏ (audit `below_threshold_dropped`), nên không là anchor hợp lệ.
-   Không khối bằng chứng nào → E3 `no_grounding`, không gọi LLM viết câu trả lời.
+   Khối không có chữ hoặc `tokens` ≤ 0 bị bỏ (A-03). Không khối bằng chứng nào → E3 `no_grounding`, không gọi LLM viết câu trả lời.
 3. LLM strong `b10_answer`. Gateway phải cắt khối bằng chứng (`trimmed_evidence > 0`) → E3 `invalid_citation`,
    `evidence_truncated=true` (f1: LLM không thấy đủ bằng chứng — không đoán anchor).
-4. Hậu kiểm bằng CODE (`domain.answer.check_citations`): `cannot_answer` → E3 `no_grounding` (Q-3g-1); trích dẫn ngoài
+4. Hậu kiểm bằng CODE (`domain.answer.check_citations`): `cannot_answer`, hoặc câu trả lời rỗng (không chữ, không bước — A-03)
+   → E3 `no_grounding` (Q-3g-1); trích dẫn ngoài
    anchor → E3 `invalid_citation`. Anchor = `chunk_id` top-5 ∩ anchor của khối THẬT SỰ gửi LLM — không bao giờ là chunk
    liền kề (chúng chỉ là ngữ cảnh đọc thêm).
 5. Q2 M2: `cap_steps` giữ tối đa 3 bước (audit `steps_truncated`); `render_answer` theo mẫu (không LLM, câu kết cố định sau các bước) → output guard (P4) → vi phạm → E3 `output_guard_block`, 0 tin gửi đi.
@@ -34,7 +35,8 @@ Q13a (D-78, 11/11): `b10_answer` v4 nhận thêm `previous_answer` (`previous_an
 Kiểm thử 17/11 (TA, D-100):
 1. Vòng hỏi tiếp sau "Chưa ổn" (`followup_round` > 0) mà thiếu căn cứ (`no_evidence`, `cannot_answer` — `_dead_end`; KHÔNG áp cho
    `invalid_citation`/`output_guard_block`): → E8 (người dùng báo chưa ổn, `user_feedback` = ghi chú của vòng đó) thay cho E3 "chưa có
-   thông tin". Cùng lý do: câu trả lời của vòng hỏi tiếp mà HỨA chuyển kỹ thuật viên (`PROMISES_HANDOFF`, máy in 17/11) → E8 thật.
+   thông tin". Cùng lý do: câu trả lời của vòng hỏi tiếp mà HỨA chuyển kỹ thuật viên (`PROMISES_HANDOFF`, máy in 17/11) → E8 thật —
+   kể cả khi lời hứa nằm trong một bước được giữ lại (26/12).
 2. Câu HỎI trạng thái chứng chỉ VPN máy của CHÍNH người gửi (`vpn_status_fallback`: chữ khớp `VPN_STATUS_QUESTION`, không phải câu hỏi
    cách làm, không có động từ ghi; B6 có fact chứng chỉ) → B11 với `action=check_vpn_status` (CHỈ ĐỌC, R16, vẫn qua B11–B13), ngay sau
    `b10_need_type` — KB không có số liệu từng máy: trước đây ra E3, hoặc LLM trả lời "không có thông tin về hạn chứng chỉ" dù B6 đã biết.
@@ -109,7 +111,13 @@ def symptom_to_info(state: Any) -> bool:
 
 # Kiểm thử 17/11: câu trả lời của vòng hỏi tiếp hứa chuyển kỹ thuật viên ("mình sẽ chuyển bạn cho kỹ thuật viên nhé") — hệ thống không
 # chuyển gì cả nếu gửi câu đó kèm nút Đã ổn / Chưa ổn. So trên bản thường hoá (bỏ hoa, gộp khoảng trắng).
-PROMISES_HANDOFF = re.compile(r"(?:sẽ|đã|để mình|mình)\s+(?:\w+\s+){0,3}?chuyển\b[^.\n]{0,60}?kỹ thuật viên")
+# Không nhầm chuyển GIAO THỨC VPN (hai giao thức KB đã chốt: SSTP/IKEv2) + lời khuyên liên hệ IT với lời hứa chuyển ca.
+# Nếu sau câu đổi giao thức còn một lời hứa chuyển ca thật, regex vẫn tìm được động từ chuyển sau.
+PROMISES_HANDOFF = re.compile(
+    r"(?:sẽ|đã|để mình|mình)\s+(?:\w+\s+){0,3}?chuyển\b"
+    r"(?!\s+sang\s+(?:(?:chế\s+độ|giao\s+thức)(?:\s+(?:chính|dự\s+phòng))?\s+)?(?:sstp|ikev2)\b)"
+    r"[^.\n]{0,60}?kỹ thuật viên"
+)
 
 
 def promises_handoff(text: str) -> bool:
@@ -287,6 +295,7 @@ def make(deps: NodeDeps) -> NodeFn:
                 state, S_ESCALATED, next_node="b20_audit", step="B10", event="rag_system_error", audit_detail=info,
                 exit_code=ExitCode.E2.value, retrieval_error=exc.stage, escalation_reason_detail="rag_system_error",
             )  # fmt: skip
+        evidence = [b for b in evidence if b.text.strip() and b.tokens > 0]  # A-03: khối rỗng không phải căn cứ
         info["evidence_blocks"] = len(evidence)
         if not evidence:
             return await _dead_end(state, info, step="B10", event="no_evidence")
@@ -317,8 +326,9 @@ def make(deps: NodeDeps) -> NodeFn:
                 exit_code=ExitCode.E3.value, need_type="info", escalation_reason_detail="invalid_citation",
             )  # fmt: skip
         anchors = {c.chunk_id for c in chunks} & {b.anchor_chunk_id for b in evidence}
-        info["citation"] = check_citations(ans.citations, cannot_answer=ans.cannot_answer, anchors=anchors)
-        if info["citation"] == "no_grounding":  # Q-3g-1: LLM tự nhận không đủ căn cứ
+        blank = not ans.answer_markdown.strip() and not cap_steps(ans.steps)[0]  # A-03: trích đúng mà không viết gì
+        info["citation"] = check_citations(ans.citations, cannot_answer=ans.cannot_answer or blank, anchors=anchors)
+        if info["citation"] == "no_grounding":  # Q-3g-1: LLM tự nhận không đủ căn cứ (hoặc câu trả lời rỗng)
             return await _dead_end(state, info, step="B10", event="cannot_answer")
         if info["citation"] == "invalid_citation":
             return await goto(
@@ -331,7 +341,8 @@ def make(deps: NodeDeps) -> NodeFn:
         intro = symptom_intro((state.get("slots") or {}).get("device_id"), state.get("facts") or {}) if symptom else None
         steps, info["steps_truncated"] = cap_steps(ans.steps)  # Q2 M2: tối đa 3 bước, bước LLM xếp đầu được giữ
         body = render_answer(ans.answer_markdown, steps, cited, intro=intro)
-        if int(state.get("followup_round") or 0) > 0 and promises_handoff(ans.answer_markdown):  # hứa chuyển → chuyển thật (E8)
+        # Hứa chuyển → chuyển thật (E8). Xét TỪNG phần chữ LLM sẽ gửi (câu dẫn, bước giữ lại), không xét `body`: câu kết cố định khớp mẫu.
+        if int(state.get("followup_round") or 0) > 0 and any(promises_handoff(t) for t in (ans.answer_markdown, *steps)):
             return await _dead_end(state, info, step="B10", event="answer_promises_handoff")
         info["guard"] = deps.output_guard.violation(body)
         if info["guard"] is not None:  # P4: chữ LLM có bí mật / canary / đoạn prompt hệ thống → không gửi, không lưu

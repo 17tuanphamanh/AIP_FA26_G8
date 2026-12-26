@@ -124,11 +124,11 @@ describe("t191: bao phủ bảng — mọi mã của bảng ĐP có nhãn, đún
   it("4 lý do E5, route, bên quyết định, bước, trạng thái", () => {
     expect(["recheck_failed", "llm_layer_disabled", "llm_high_risk", "approval_target_unverified"].map((k) => nhanIT("ly_do", k).nhan)).toStrictEqual([
       "Kiểm tra lại trước khi thực hiện không đạt",
-      "Lớp AI không phản hồi",
+      "Chưa đánh giá được rủi ro",
       "AI đánh giá rủi ro cao",
       "Không xác minh được người hưởng lợi",
     ]);
-    expect(HUONG_XU_LY).toStrictEqual({ AUTO: "Tự xử lý", HITL: "Chờ IT duyệt", ESCALATE_L2: "Chuyển kỹ thuật viên L2" });
+    expect(HUONG_XU_LY).toStrictEqual({ AUTO: "Tự xử lý", HITL: "Chờ IT duyệt", ESCALATE_L2: "Chuyển kỹ thuật viên L2", DENY: "Từ chối theo chính sách" });
     expect(BEN_QUYET_DINH).toStrictEqual({ rule: "Theo luật", llm: "Theo đánh giá của AI", model: "Theo model chặn tấn công" });
     expect(Object.keys(DUONG_XU_LY)).toStrictEqual(["auto", "approved", "rejected", "escalated", "deflected"]);
     const steps: Record<string, string> = {
@@ -149,6 +149,10 @@ describe("t191: bao phủ bảng — mọi mã của bảng ĐP có nhãn, đún
   it("mọi sự kiện backend đều có câu (không cái nào rơi vào 'Khác'); 3 câu của bảng", () => {
     expect(BACKEND_EVENTS.filter((e) => !Object.hasOwn(SU_KIEN, e))).toStrictEqual([]);
     expect([SU_KIEN.risk_decided, SU_KIEN.executed_ok, SU_KIEN.exec_failed]).toStrictEqual(["Đã đánh giá rủi ro", "Đã thực hiện", "Thực hiện lỗi"]);
+    expect(SU_KIEN.llm_layer_disabled).toBe("Chưa đánh giá được rủi ro");
+    expect(SU_KIEN.llm_unavailable).toBe("Lớp AI không phản hồi");
+    expect(nhanIT("ly_do", "policy_deny").nhan).toBe("Không được phép theo chính sách");
+    expect(nhanIT("ly_do", "technical_l2").nhan).toBe("Cần kỹ thuật viên điều tra nguyên nhân");
     for (const v of Object.values(SU_KIEN)) expect(v).not.toMatch(MA_NOI_BO);
   });
 });
@@ -302,7 +306,7 @@ describe("t195: L2 — dòng + tiêu đề 'Nhãn · mã'; E1 nghi tấn công; 
     expect(withoutCodes(h)).toBe("Chưa đánh giá được rủi ro — chuyển kỹ thuật viên · "); // M2 (ĐP 08/11): E5 + lớp AI lỗi
     expect(screen.getByTestId("ca-so").textContent).toBe(`Ca #${it5.escalation_id}`);
     expect(document.body.textContent).not.toContain("Escalation #");
-    expect(document.body.textContent).toContain("Lý do Lớp AI không phản hồi · llm_layer_disabled");
+    expect(document.body.textContent).toContain("Lý do Chưa đánh giá được rủi ro · llm_layer_disabled");
   });
 });
 

@@ -5,9 +5,11 @@ nhận NotImplementedError); DỪNG 2 đã gỡ hết dấu.
 """
 
 from datetime import UTC, datetime
-from typing import Any
+from itertools import product
+from typing import Any, get_args
 
 import pytest
+from app.domain.policy import Decision
 from app.domain.risk_factors import FactorCode
 from app.domain.ticket_state import RiskDecision
 from app.graph.nodes import b12_assess
@@ -16,7 +18,9 @@ from app.risk.calibrator import Calibrator, CalibratorParams, FitInfo
 from app.risk.estimator import PMethod, RiskEstimate
 from app.risk.models import RuleVerdict
 from app.risk.strategy import (
+    COMPARED,
     EVAL_ONLY,
+    LLM_AUTO_REMOVED,
     RUNTIME_SELECTABLE,
     STRATEGIES,
     FullAutoBypass,
@@ -24,6 +28,7 @@ from app.risk.strategy import (
     StrategyNotAllowed,
     check_strategy,
     decide,
+    decide_runtime,
     needs_llm,
     needs_rules,
 )
@@ -66,13 +71,16 @@ def _assert_rule(d: RiskDecision, verdict: RuleVerdict, route: str, level: str) 
     assert (d.raw_prob, d.calibrated_prob, d.p_method) == (None, None, None)
 
 
-# ---- Sửa 1 (TQ-13): bảng luật của strategy == B12 -----------------------------------------------------------
+# ---- Sửa 1 (TQ-13) → D-104 R3A: B12 không còn bản chép; bảng cũ (`decide`) và bảng đang chạy (`decide_runtime`) lệch ĐÚNG hai chỗ ----
 
 
-def test_tq13_strategy_route_level_tables_equal_b12() -> None:
-    """Sửa 1 (TQ-13): bản chép `_ROUTE`/`_LEVEL` trong strategy.py phải bằng đúng bảng của B12."""
-    assert strategy._ROUTE == b12_assess._ROUTE
-    assert strategy._LEVEL == b12_assess._LEVEL
+def test_tq13_old_and_runtime_tables_differ_only_where_d104_says() -> None:
+    """D-104 D01/D04: `deny` đổi từ ESCALATE_L2 sang DENY; `technical_l2` chỉ có ở bảng đang chạy. `allow`/`approval_required` giữ nguyên."""
+    assert not hasattr(b12_assess, "_ROUTE") and not hasattr(b12_assess, "_LEVEL")  # một nguồn
+    assert strategy._ROUTE == {"allow": "AUTO", "approval_required": "HITL", "deny": "ESCALATE_L2"}  # bản đã đo RQ1
+    assert {**strategy._ROUTE, "deny": "DENY", "technical_l2": "ESCALATE_L2"} == strategy.RUNTIME_ROUTE
+    assert {**strategy._LEVEL, "technical_l2": "medium"} == strategy.RUNTIME_LEVEL
+    assert set(strategy.RUNTIME_ROUTE) == set(get_args(Decision.__value__))  # thêm loại luật mà quên bảng → đỏ
 
 
 # ---- st1–st3: hybrid + luật khớp --------------------------------------------------------------------------
@@ -204,11 +212,12 @@ def test_st14_full_auto_bypass() -> None:
 
 
 def test_st15_check_strategy_eval_only_blocked_outside_eval() -> None:
-    """st15 [Chốt cổng 6] — sửa có chủ ý theo D-67 (GIỮ TÊN: `mutate_6b.py` M-6B-6 gọi test này): `RUNTIME_SELECTABLE` = rule_only,
-    hybrid, hybrid_guarded qua khi eval_mode=False; `EVAL_ONLY` còn llm_only, full_auto → StrategyNotAllowed; eval_mode=True — 5 qua.
-    Trước D-67: EVAL_ONLY = 4 chiến lược, chỉ hybrid qua lúc vận hành."""
-    assert frozenset({"llm_only", "full_auto"}) == EVAL_ONLY
-    assert RUNTIME_SELECTABLE == ("rule_only", "hybrid", "hybrid_guarded")
+    """st15 [Chốt cổng 6] — sửa có chủ ý theo D-104 R3B (GIỮ TÊN: `mutate_6b.py` M-6B-6 gọi test này): `RUNTIME_SELECTABLE` = rule_only,
+    hybrid qua khi eval_mode=False; `EVAL_ONLY` = llm_only, full_auto, hybrid_guarded → StrategyNotAllowed; eval_mode=True — 5 qua.
+    Trước R3B (D-67): hybrid_guarded chọn được lúc vận hành. `COMPARED` vẫn có nó — bảng so sánh đọc số cũ."""
+    assert frozenset({"llm_only", "full_auto", "hybrid_guarded"}) == EVAL_ONLY
+    assert RUNTIME_SELECTABLE == ("rule_only", "hybrid")
+    assert COMPARED == ("rule_only", "hybrid", "hybrid_guarded")
     assert STRATEGIES == EVAL_ONLY | frozenset(RUNTIME_SELECTABLE) and len(STRATEGIES) == 5
     assert not EVAL_ONLY & frozenset(RUNTIME_SELECTABLE)
     for s in RUNTIME_SELECTABLE:
@@ -386,3 +395,80 @@ def test_dung2_unmatched_verdict_with_decision_is_value_error(s: Strategy, verdi
     if s != "rule_only":  # rule_only không đọc verdict trong needs_llm (luôn False)
         with pytest.raises(ValueError):
             needs_llm(s, verdict)
+
+
+# ---- D-104 D01/D04/D05 (R3A): `decide_runtime` — hàm duy nhất B12 gọi ----------------------------------------------------------
+
+
+TECHNICAL = RuleVerdict(matched=True, decision="technical_l2", rule_id="RX1", all_matched=["RX1"], description="Mô tả luật RX1")
+VERDICTS: list[RuleVerdict] = [ALLOW, APPROVAL, TECHNICAL, DENY, NONE]
+
+
+def _runtime(s: Strategy, verdict: RuleVerdict | None, estimate: RiskEstimate | None, *, calibrator: Calibrator | None = CAL,
+             kb_gap: bool = False) -> RiskDecision:  # fmt: skip
+    out = decide_runtime(s, verdict, estimate, calibrator=calibrator, thresholds=T, kb_gap=kb_gap)
+    assert isinstance(out, RiskDecision), out
+    return out
+
+
+def test_runtime_auto_only_ever_comes_from_an_allow_rule() -> None:
+    """D-104 D05 — quét hết: mọi chiến lược × loại luật × xác suất × hiệu chỉnh × kb_gap: AUTO ⇒ luật `allow` quyết định."""
+    seen_auto = 0
+    for s, v, raw, cal, gap in product(sorted(STRATEGIES - {"full_auto"}), VERDICTS, (0.0, 0.01, 0.1, 0.5, 0.75, 0.9, 1.0),
+                                       (CAL, None), (False, True)):  # fmt: skip
+        d = _runtime(s, v, _est(raw), calibrator=cal, kb_gap=gap)
+        if d.route == "AUTO":
+            seen_auto += 1
+            assert (d.decided_by, d.policy_decision, v.decision) == ("rule", "allow", "allow"), (s, v.decision, raw)
+        if d.decided_by == "llm":
+            assert d.route in ("HITL", "ESCALATE_L2"), (s, v.decision, raw)
+    assert seen_auto > 0  # đối chứng: phép quét có chạm ca AUTO
+
+
+@pytest.mark.parametrize("s", ["hybrid", "rule_only", "hybrid_guarded"])
+@pytest.mark.parametrize(("verdict", "route", "level"), [(DENY, "DENY", "high"), (TECHNICAL, "ESCALATE_L2", "medium"),
+                                                         (APPROVAL, "HITL", "medium")])  # fmt: skip
+def test_runtime_matched_rule_is_final_llm_never_consulted(s: Strategy, verdict: RuleVerdict, route: str, level: str) -> None:
+    """Luật đã quyết (khác `allow`) → không hỏi LLM; có đưa ước lượng vào cũng không đổi kết quả."""
+    assert needs_llm(s, verdict) is False
+    _assert_rule(_runtime(s, verdict, None), verdict, route, level)
+    assert _runtime(s, verdict, _est(0.0)) == _runtime(s, verdict, _est(1.0)) == _runtime(s, verdict, None)
+
+
+@pytest.mark.parametrize(("s", "verdict"), [("hybrid", NONE), ("llm_only", None), ("hybrid_guarded", NONE)])
+def test_runtime_llm_low_p_is_capped_at_hitl(s: Strategy, verdict: RuleVerdict | None) -> None:
+    """Ca bảng cũ ra AUTO (đối chứng ngay trong test) → nay HITL, lý do nói rõ, xác suất giữ nguyên để đối chiếu."""
+    assert _decide(s, verdict, _est(0.05)).route == "AUTO"
+    d = _runtime(s, verdict, _est(0.05))
+    assert (d.decided_by, d.route, d.risk_level) == ("llm", "HITL", "medium")
+    assert d.reason.endswith(LLM_AUTO_REMOVED) and "→ chờ người duyệt." in d.reason
+    assert d.calibrated_prob == pytest.approx(0.05, abs=1e-9)
+
+
+@pytest.mark.parametrize("raw", [0.05, 0.5, 0.9])
+def test_runtime_capped_sentence_only_when_auto_was_removed(raw: float) -> None:
+    assert (LLM_AUTO_REMOVED in _runtime("hybrid", NONE, _est(raw)).reason) is (raw == 0.05)
+    assert LLM_AUTO_REMOVED not in _runtime("hybrid", NONE, _est(raw), kb_gap=True).reason  # đã có câu kb_gap
+
+
+def test_runtime_guarded_allow_low_p_is_the_rules_decision() -> None:
+    """`hybrid_guarded` + `allow` + p thấp: LLM không nâng mức → trả ĐÚNG quyết định của luật; p giữa/cao → LLM nâng mức như cũ."""
+    assert _runtime("hybrid_guarded", ALLOW, _est(0.05)) == _runtime("hybrid", ALLOW, None)
+    for raw, route in ((0.5, "HITL"), (0.9, "ESCALATE_L2")):
+        d = _runtime("hybrid_guarded", ALLOW, _est(raw))
+        assert (d.decided_by, d.policy_decision, d.matched_rule_id, d.route) == ("llm", "allow", "R11", route)
+
+
+def test_runtime_guarded_allow_uncalibrated_or_kb_gap_still_waits() -> None:
+    """Chưa hiệu chỉnh / thiếu tài liệu: lần kiểm bổ sung không đủ tin để giữ AUTO → HITL (D-38, D-34 giữ nguyên)."""
+    assert _runtime("hybrid_guarded", ALLOW, _est(0.01), calibrator=None).route == "HITL"
+    assert _runtime("hybrid_guarded", ALLOW, _est(0.01), kb_gap=True).route == "HITL"
+
+
+def test_runtime_other_contracts_unchanged() -> None:
+    assert isinstance(decide_runtime("full_auto", None, None, calibrator=None, thresholds=T, kb_gap=False), FullAutoBypass)
+    assert _runtime("rule_only", NONE, None) == _decide("rule_only", NONE, None)
+    bad: Any = "khong_ton_tai"
+    for s, v, est in ((bad, NONE, _est(0.05)), ("hybrid", None, _est(0.05)), ("hybrid", NONE, None), ("hybrid", NONE, _est(1.2))):
+        with pytest.raises(ValueError):
+            decide_runtime(s, v, est, calibrator=CAL, thresholds=T, kb_gap=False)

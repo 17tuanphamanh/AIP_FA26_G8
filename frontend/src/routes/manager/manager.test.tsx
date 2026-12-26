@@ -618,6 +618,15 @@ describe("t60 (N-POL1 P2): xem chính sách + lịch sử theo hình dạng th�
     ]);
   });
 
+  it("D-104 R3: luật technical_l2 có nhãn tiếng Việt ở bảng, không hiện khoá thô", async () => {
+    const rules = [{ id: "D3", type: "technical_l2", description: "Luật mẫu: cần điều tra" }];
+    stubFetch(policyRoutes({ current: () => view({ content: { ...POLICY, rules } }) }));
+    renderAt("/policy");
+    const row = await screen.findByTestId("rule-row");
+    expect(row.textContent).toContain("Chuyển kỹ thuật viên điều tra");
+    expect(row.textContent).not.toContain("technical_l2");
+  });
+
   it("nhiều mục: sắp version_id giảm; chỉ mục is_current đậm + 'đang áp dụng'; restored_from null / không khoá → không hiện; có giá trị → 'khôi phục từ bản X'", async () => {
     const noRestored: Partial<PolicyVersionItem> = { ...VERSIONS[0]! };
     delete noRestored.restored_from;
@@ -705,7 +714,7 @@ describe("t61 (N-POL1 P3): Kiểm tra = POST /api/policy/validate; lỗi 422 the
     const errors = [
       { loc: ["constants"], msg: "Value error, THRESHOLD_LOW phải nhỏ hơn THRESHOLD_HIGH" },
       { loc: ["constants", "DEMO_LIMIT"], msg: "Input should be a valid integer" },
-      { loc: ["rules", 1, "type"], msg: "Input should be 'allow', 'approval_required' or 'deny'" },
+      { loc: ["rules", 1, "type"], msg: "Input should be 'allow', 'approval_required', 'deny' or 'technical_l2'" },
       { loc: [], msg: "NaN/Infinity không hợp lệ trong JSON policy" },
     ];
     const calls = stubFetch(policyRoutes({ validate: () => json(422, { error: "invalid_policy", errors }) }));
@@ -722,7 +731,7 @@ describe("t61 (N-POL1 P3): Kiểm tra = POST /api/policy/validate; lỗi 422 the
     expect(screen.getAllByTestId("policy-problem").map((p) => p.textContent)).toStrictEqual([
       `Dòng ${constants} · Value error, THRESHOLD_LOW phải nhỏ hơn THRESHOLD_HIGH`,
       `Dòng ${limit} · Input should be a valid integer`,
-      `Dòng ${type} · Input should be 'allow', 'approval_required' or 'deny'`,
+      `Dòng ${type} · Input should be 'allow', 'approval_required', 'deny' or 'technical_l2'`,
       "Toàn tệp · NaN/Infinity không hợp lệ trong JSON policy",
     ]);
     expect([constants, limit, type].map(gutterMark)).toStrictEqual(["error", "error", "error"]);

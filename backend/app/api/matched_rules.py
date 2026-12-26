@@ -6,7 +6,7 @@
 - `decision`, `description`: tra `rule_id` trong chính sách ĐANG ÁP DỤNG (`rule_index`, cùng hàm trace dùng cho `rule_description`).
   Luật đã bị xoá khỏi chính sách → `decision`/`description` null (Điểm lệch BE Q10).
 - `applied`: luật có id = `matched_rule_id` (luật quyết định cuối). Quyết định cuối không do luật (`matched_rule_id` null mà
-  `all_matched` không rỗng — vd hybrid_guarded + lỗi AI → E5 `llm_layer_disabled`) → mọi `applied` false (hợp đồng mục 3 cho phép).
+  `all_matched` không rỗng — vd ticket cũ hybrid_guarded + lỗi AI → E5 `llm_layer_disabled`) → mọi `applied` false (hợp đồng mục 3 cho phép).
 - `all_matched` không phải list (dòng không chạy luật: `full_auto`, B12 giả) → None = route BỎ khoá (Q12); không luật nào khớp → [].
 """
 
@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.settings import get_policy
 
-type RuleDecision = Literal["allow", "approval_required", "deny"]
+type RuleDecision = Literal["allow", "approval_required", "deny", "technical_l2"]
 _RULE_ID = re.compile(r"[A-Za-z0-9_.:@/+-]{1,64}")  # cùng mẫu định danh của trace — chuỗi lạ (câu chữ) bị bỏ
 
 

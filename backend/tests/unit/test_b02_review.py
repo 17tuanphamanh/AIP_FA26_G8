@@ -100,7 +100,7 @@ def _env(scripts: dict[str, Script] | None = None, ml: FakeMlService | None = No
 
 
 def _passed_b2(h: GraphHarness, ticket: str, v: dict[str, Any]) -> None:
-    """Như `test_b02_screen._passed_b2`: qua B2 → B3 … → escalate ở B13/B14 (E5 `llm_layer_disabled`), không ở B2."""
+    """Như `test_b02_screen._passed_b2`: qua B2 → B3 … → escalate ở B12 (E5 `llm_layer_disabled`, D-104 R3B), không ở B2."""
     assert (v["status"], v["exit_code"], v["escalation_reason_detail"]) == (S_ESCALATED, "E5", "llm_layer_disabled"), v
     escalated = [r["step"] for r in h.audit.rows if r["ticket_id"] == ticket and r["to_status"] == S_ESCALATED]
     assert escalated[0] == "B13/B14" and "B2" not in escalated, escalated

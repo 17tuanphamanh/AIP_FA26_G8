@@ -21,6 +21,8 @@ MIGRATION_0010 = MIGRATION.parent / "0010_rate_limits.py"  # gói 2b (D-54 a) �
 MIGRATION_0012 = MIGRATION.parent / "0012_email_outbox.py"  # notify-email — bảng thứ 24 `email_outbox` + `users.email`
 MIGRATION_0013 = MIGRATION.parent / "0013_m5_strategy_runtime.py"  # D-67 — bảng thứ 25 `m5_strategy_changes` + 2 cột `tickets`
 MIGRATION_0014 = MIGRATION.parent / "0014_ticket_hidden.py"  # P3 menu ⋯ "Xóa" — bảng thứ 26 `ticket_hidden`
+MIGRATION_0019 = MIGRATION.parent / "0019_risk_reviews.py"  # D-104 R2 — bảng thứ 27 `risk_reviews` + `side_effects.kind`
+MIGRATION_0020 = MIGRATION.parent / "0020_technical_l2_tu_choi_theo_luat.py"  # D-104 R3A — chỉ nới 4 CHECK, không bảng mới
 
 
 def _migration(path: Path = MIGRATION) -> ModuleType:
@@ -42,8 +44,9 @@ def _check(table: str, column: str) -> str:
 def test_24_tables() -> None:
     """Gói 2b (PLAN-2B1 G8 #1, Q-2B1-6; đặc tả 4.8 "bảng thứ 23"): 22 bảng gốc + `rate_hits` (migration 0010). Notify-email: bảng thứ
     24 `email_outbox` (migration 0012). D-67: bảng thứ 25 `m5_strategy_changes` (migration 0013). P3 menu ⋯: bảng thứ 26
-    `ticket_hidden` (migration 0014) — giữ tên test."""
-    assert len(Base.metadata.tables) == 26
+    `ticket_hidden` (migration 0014). D-104 R2: bảng thứ 27 `risk_reviews` (migration 0019) — giữ tên test."""
+    assert len(Base.metadata.tables) == 27
+    assert "risk_reviews" in Base.metadata.tables
     assert "ticket_hidden" in Base.metadata.tables
     assert "rate_hits" in Base.metadata.tables
     assert "email_outbox" in Base.metadata.tables
@@ -82,16 +85,18 @@ def test_tickets_store_redacted_request_only() -> None:
 def test_migration_grants_cover_every_table() -> None:
     """Gói 2b (PLAN-2B1 G8 #2): quyền `app_rw` = CRUD + append-only của `0001` HỢP `RW_TABLES` của `0010` (`rate_hits`) HỢP
     `RW_TABLES` của `0012` (`email_outbox`, notify-email) HỢP `RW_TABLES` của `0013` (`m5_strategy_changes`, D-67) HỢP `RW_TABLES`
-    của `0014` (`ticket_hidden`, P3 menu ⋯)."""
+    của `0014` (`ticket_hidden`, P3 menu ⋯) HỢP `RW_TABLES` của `0019` (`risk_reviews`, D-104 R2 — không DELETE)."""
     m, m10, m12, m13 = _migration(), _migration(MIGRATION_0010), _migration(MIGRATION_0012), _migration(MIGRATION_0013)
-    m14 = _migration(MIGRATION_0014)
+    m14, m19 = _migration(MIGRATION_0014), _migration(MIGRATION_0019)
     assert tuple(m10.RW_TABLES) == ("rate_hits",)
     assert tuple(m12.RW_TABLES) == ("email_outbox",)
     assert tuple(m13.RW_TABLES) == ("m5_strategy_changes",)
     assert tuple(m14.RW_TABLES) == ("ticket_hidden",)
+    assert tuple(m19.RW_TABLES) == ("risk_reviews",) and m19.RW_PRIVILEGES == "SELECT, INSERT, UPDATE"
     assert set(m.RW_CRUD_TABLES) | set(m.APPEND_ONLY) | set(m10.RW_TABLES) | set(m12.RW_TABLES) | set(m13.RW_TABLES) | set(
         m14.RW_TABLES
-    ) == set(Base.metadata.tables)
+    ) | set(m19.RW_TABLES) == set(Base.metadata.tables)
+    assert "risk_reviews" not in m.MONITOR_TABLES  # D-104 R2: không cấp app_monitor
     assert "ticket_hidden" not in m.MONITOR_TABLES  # tuỳ chọn hiển thị của từng người — không cấp app_monitor
     assert "m5_strategy_changes" not in m.MONITOR_TABLES  # D-67: không cấp app_monitor
     assert "email_outbox" not in m.MONITOR_TABLES  # body là nội dung tin: không cấp app_monitor
@@ -114,12 +119,38 @@ def test_kb_eval_statuses_match_migration_0006() -> None:
 def test_side_effect_kinds_match_migration_0007() -> None:
     from app.db.models import SIDE_EFFECT_KINDS
 
-    assert SIDE_EFFECT_KINDS[-1] == "security_event" and len(SIDE_EFFECT_KINDS) == 9
+    # D-104 R2: 0019 thêm `risk_review_create` ở CUỐI; phần tới 0007 giữ nguyên
+    m19 = _migration(MIGRATION_0019)
+    assert (tuple(m19.OLD_KINDS), tuple(m19.NEW_KINDS)) == (SIDE_EFFECT_KINDS[:-1], ("risk_review_create",))
+    kinds_0007 = SIDE_EFFECT_KINDS[:-1]
+    assert kinds_0007[-1] == "security_event" and len(kinds_0007) == 9
     source = (MIGRATION.parent / "0007_side_effects_security_event.py").read_text(encoding="utf-8")
     assert 'NEW_KINDS = ("security_event",)' in source
-    for kind in SIDE_EFFECT_KINDS[:-1]:
+    for kind in kinds_0007[:-1]:
         assert f'"{kind}"' in source  # OLD_KINDS tĩnh đủ 8 giá trị cũ
+    assert SIDE_EFFECT_KINDS[-1] == "risk_review_create"
     assert _check("side_effects", "kind") == "kind IN (" + ", ".join(f"'{k}'" for k in SIDE_EFFECT_KINDS) + ")"
+
+
+def test_decisions_and_close_reasons_match_migration_0020() -> None:
+    """D-104 R3A: `0020` nối sau `0019`; danh sách tĩnh cũ + mới = tập giá trị của model (= domain) ở đủ bốn CHECK."""
+    from app.db.models import CLOSE_REASONS, POLICY_DECISIONS
+
+    m20 = _migration(MIGRATION_0020)
+    assert (m20.revision, m20.down_revision) == ("0020", "0019")
+    assert (tuple(m20.NEW_DECISIONS), tuple(m20.NEW_CLOSE_REASONS)) == (("technical_l2",), ("rejected_by_policy",))
+    assert {*m20.OLD_DECISIONS, *m20.NEW_DECISIONS} == set(POLICY_DECISIONS)
+    assert {*m20.OLD_CLOSE_REASONS, *m20.NEW_CLOSE_REASONS} == set(CLOSE_REASONS) == {r.value for r in CloseReason}
+    assert [(t, c) for t, c, _, _ in m20.CHANGES] == [
+        ("policy_rules", "rule_type"), ("audit_logs", "policy_decision"), ("tickets", "close_reason"), ("audit_logs", "close_reason"),
+    ]  # fmt: skip
+    for table, column, old, new in m20.CHANGES:
+        assert set(re.findall(r"'(\w+)'", _check(table, column))) == {*old, *new}, (table, column)
+        col = Base.metadata.tables[table].c[column]
+        assert isinstance(col.type, String) and max(len(v) for v in new) <= (col.type.length or 0)  # vừa cột, không cần đổi kiểu
+    source = MIGRATION.read_text(encoding="utf-8")
+    for value in (*m20.OLD_DECISIONS, *m20.OLD_CLOSE_REASONS):  # giá trị cũ = đúng của 0001 (downgrade về lại y như trước)
+        assert f"'{value}'" in source
 
 
 # ---- Gói 2b — chống spam (D-54 a; đặc tả 4.8, 4.10 "Dữ liệu"; PLAN-2B1 U19) ------------------------------------------------------

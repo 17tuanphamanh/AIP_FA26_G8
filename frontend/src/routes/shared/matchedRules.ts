@@ -8,7 +8,7 @@
 // - luật có `decision` null (đã xoá khỏi chính sách) → cột Quyết định "—", kết quả "khớp" nếu không applied; bỏ qua khi so
 //   mức chặt (không có mức để so).
 // > 1 luật `applied`, HOẶC luật `applied` không phải luật chặt nhất (có luật thua mức cao hơn: deny > approval_required >
-// allow) → lỗi dữ liệu (không hiện bảng — tránh xác nhận sai); phiếu vẫn duyệt được (Q-fe-N2).
+// technical_l2 > allow — D-104 D01) → lỗi dữ liệu (không hiện bảng — tránh xác nhận sai); phiếu vẫn duyệt được (Q-fe-N2).
 import type { MatchedRule } from "../../api/types.ts";
 import { labelOf } from "../../lib/lookup.ts";
 
@@ -24,9 +24,14 @@ export const SAME_LEVEL_TEXT = "Khớp, cùng mức với luật được áp d�
 export const MATCHED_ONLY_TEXT = "Khớp";
 export const UNDECIDED_TEXT = "Quyết định cuối không do luật — xem lý do ở bước đánh giá rủi ro";
 
-const DECISION: Record<string, string> = { allow: "Cho phép", approval_required: "Cần duyệt", deny: "Cấm" };
-/** Mức chặt của quyết định (P1 "chặt nhất thắng"); parser đã chặn giá trị ngoài 3 mức. */
-const RANK: Record<string, number> = { allow: 0, approval_required: 1, deny: 2 };
+const DECISION: Record<string, string> = {
+  allow: "Cho phép",
+  technical_l2: "Chuyển kỹ thuật viên điều tra",
+  approval_required: "Cần duyệt",
+  deny: "Cấm",
+};
+/** Mức chặt của quyết định (P1 "chặt nhất thắng"); parser đã chặn giá trị ngoài 4 mức. */
+const RANK: Record<string, number> = { allow: 0, technical_l2: 1, approval_required: 2, deny: 3 };
 export const decisionText = (d: string | null): string => (d === null ? "—" : labelOf(DECISION, d));
 
 export type MatchedRow = { ruleId: string; description: string; decision: string; result: string; applied: boolean };

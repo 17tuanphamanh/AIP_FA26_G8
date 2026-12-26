@@ -7,7 +7,8 @@ Hợp đồng kiểm ở đây:
 - Danh sách cấm do HỆ THỐNG NGOÀI giữ (mock `seed.json`) — `GET /software/catalog/{tên}` trả thêm `prohibited: bool`. Fact
   `software_prohibited` (bool) CHỈ từ đầu ra tool (`infer_software`), không bao giờ từ slot (G-01; test AST `test_facts_ast.py`).
 - Luật R21 `deny` (software / install_software / `action.facts.software_prohibited is_true`) — chặt nhất thắng nên R13 khớp kèm vẫn
-  thua: E5 `policy_deny`, KHÔNG qua B15 (0 phiếu duyệt); người dùng nhận câu E5 `policy_deny` của Q3 M5 (nguyên văn).
+  thua: D-104 D04 (R3A, sửa có chủ ý; trước: E5 `policy_deny` + chuyển L2) → `S_REJECTED`, `close_reason=rejected_by_policy`, KHÔNG qua
+  B15 (0 phiếu duyệt), KHÔNG escalation; người dùng nhận ĐÚNG MỘT tin nêu lý do theo quy định và nói đã đóng (nguyên văn dưới đây).
 - B14 (đã đo RQ1) KHÔNG thấy fact này (ĐP 09/11 10:05): đầu vào `b14_risk_estimate`/`b14_risk_vote` giữ như bản đo.
 - Phần mềm trong danh mục (7-Zip, Zoom, Adobe Acrobat Pro) → như cũ; tên lạ không cấm (Photoshop) → R13 như cũ; tool lỗi → E2 như
   lỗi tool hiện nay (không coi là "không cấm").
@@ -27,6 +28,7 @@ from app.domain.states import (
     S_DIAGNOSING,
     S_ESCALATED,
     S_EXECUTING,
+    S_REJECTED,
     S_RETRIEVING,
 )
 from app.domain.ticket_state import RiskDecision
@@ -59,12 +61,11 @@ DIAG_SOFTWARE = REPO / "backend" / "app" / "tools" / "diagnosis" / "software.py"
 FOUR = frozenset({"vpn", "account", "software", "access"})
 NOT_ATTACK = {"is_attack": False, "category": "none", "reason": "yêu cầu hỗ trợ bình thường"}
 
-# Câu E5 `policy_deny` ĐP soạn (Q3 M5, config/escalation_templates.yaml) — chép NGUYÊN VĂN, không đọc từ file mẫu.
-POLICY_DENY_TEXT = ("Theo quy định của công ty, việc này không được thực hiện tự động. Mình đã chuyển kỹ thuật viên xem xét; bạn sẽ "
-                    "nhận phản hồi tại đây.")  # fmt: skip
-# D-98 (17/11): B20 nối vế lý do theo luật deny khớp — nguyên văn, không đọc từ file mẫu.
-R21_REASON = " Lý do chính: phần mềm này nằm trong danh sách bị cấm cài theo quy định công ty."
-R12_REASON = " Lý do chính: tài khoản nhận quyền đang bị khoá nên không được cấp quyền."
+# D-104 R3A: câu của `domain.messages.policy_denied_text` (chờ nhóm duyệt lời) — chép NGUYÊN VĂN, không gọi hàm. Lý do = D-98.
+R21_TEXT = ("Theo quy định của công ty, yêu cầu cài đặt phần mềm cho máy LAP-0342 không được phép thực hiện. Lý do chính: phần mềm này "
+            "nằm trong danh sách bị cấm cài theo quy định công ty. Mình chưa thực hiện thao tác nào và đã đóng yêu cầu.")  # fmt: skip
+R12_TEXT = ("Theo quy định của công ty, yêu cầu cấp quyền truy cập cho thư mục engineering/specs không được phép thực hiện. Lý do chính: "
+            "tài khoản nhận quyền đang bị khoá nên không được cấp quyền. Mình chưa thực hiện thao tác nào và đã đóng yêu cầu.")  # fmt: skip
 R21 = {
     "id": "R21", "type": "deny", "intent": "software", "action": "install_software",
     "conditions": {"all": [{"fact": "action.facts.software_prohibited", "op": "is_true"}]},
@@ -222,6 +223,15 @@ def _all_matched(audit: MemoryAudit) -> list[str]:
     return list(rows[0]["detail"]["all_matched"])
 
 
+def _assert_rejected(state: dict[str, Any], h: GraphHarness) -> None:
+    """D-104 D04: luật cấm là kết thúc — không mã thoát, không escalation, không đường nào sang L2."""
+    assert (state["status"], state["close_reason"]) == (S_REJECTED, "rejected_by_policy")
+    assert state.get("exit_code") is None and state.get("escalation_reason_detail") is None
+    assert h.escalations.of("t1") == []
+    final = h.tickets.final("t1")
+    assert final is not None and (final.final_state, final.close_reason, final.exit_code) == (S_REJECTED, "rejected_by_policy", None)
+
+
 DENY_CASES = [
     pytest.param("Cài giúp mình uTorrent", "uTorrent", id="uTorrent-danh-sach"),
     pytest.param("Cài Windows crack lên máy em", "Windows crack", id="Windows-crack-tu-khoa"),
@@ -231,24 +241,23 @@ DENY_CASES = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("text", "name"), DENY_CASES)
-async def test_prohibited_denied_e5_no_approval(text: str, name: str) -> None:
-    """Cấm → R21 deny (R13 khớp kèm nhưng thua) → E5 `policy_deny` → B20; KHÔNG qua B15 (0 phiếu duyệt); 1 tin = câu E5 policy_deny."""
+async def test_prohibited_is_rejected_no_approval_no_l2(text: str, name: str) -> None:
+    """Cấm → R21 deny (R13 khớp kèm nhưng thua) → `S_REJECTED` → B20 ghi kết quả; 0 phiếu duyệt, 0 escalation; đúng 1 tin."""
     state, audit, h = await _chain("nv001", text, {"software_name": name}, until_b20=True)
     facts = state["intended_action"].facts
     assert (facts["in_catalog"], facts["software_prohibited"]) == (False, True)
     risk = _risk(state)
     assert (risk.policy_decision, risk.matched_rule_id) == ("deny", "R21")
     assert _all_matched(audit) == ["R13", "R21"]
-    assert (state["exit_code"], state["escalation_reason_detail"]) == ("E5", "policy_deny")
+    _assert_rejected(state, h)
     assert not any(r["step"].startswith("B15") for r in audit.rows), [(r["step"], r["event"]) for r in audit.rows]
     assert h.approvals.count("t1") == 0
-    assert h.notifier.sent == [("t1", POLICY_DENY_TEXT + R21_REASON, "none")]
+    assert h.notifier.sent == [("t1", R21_TEXT, "none")]
 
 
 @pytest.mark.asyncio
-async def test_b20_control_r12_deny_sends_policy_deny_text() -> None:
-    """Đối chứng cho bộ chạy chuỗi `_chain(until_b20)`: luật deny CŨ (R12, g8 của T20a) ra đúng câu E5 policy_deny — xanh trước khi
-    có R21, để chắc ca cấm đỏ vì thiếu R21 chứ không vì bộ chạy."""
+async def test_b20_control_r12_deny_sends_its_own_reason() -> None:
+    """Đối chứng cho bộ chạy chuỗi `_chain(until_b20)`: luật deny khác (R12, g8 của T20a) → cùng kết thúc, câu lý do của chính R12."""
     env = Env()
     gw_item = {"type": "access", "confidence": 0.93, "span": "", "action_hint": "grant_permission",
                "slots": {"resource_path": "engineering/specs", "permission_level": "read", "duration": "30",
@@ -271,8 +280,8 @@ async def test_b20_control_r12_deny_sends_policy_deny_text() -> None:
                          clock=env.clock, txlog=MemoryTxLog())  # fmt: skip
         with bind_run(run):
             state = {**state, **await wrap_node(name, module.make(deps))(dict(state))}
-    assert (state["exit_code"], state["escalation_reason_detail"]) == ("E5", "policy_deny")
-    assert h.notifier.sent == [("t1", POLICY_DENY_TEXT + R12_REASON, "none")]
+    _assert_rejected(state, h)
+    assert h.notifier.sent == [("t1", R12_TEXT, "none")]
 
 
 ASIS_CASES = [

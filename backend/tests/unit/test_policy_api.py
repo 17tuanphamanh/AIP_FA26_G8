@@ -570,7 +570,8 @@ def _bad_rule_id(c: dict[str, Any]) -> None:
 
 
 SCHEMA_MSG_CASES: list[tuple[str, Mutate, list[Any], str]] = [
-    ("literal_rule_type", _wrong_type_5, ["rules", 5, "type"], "Phải là một trong: 'allow', 'approval_required', 'deny'"),
+    ("literal_rule_type", _wrong_type_5, ["rules", 5, "type"],
+     "Phải là một trong: 'allow', 'approval_required', 'deny', 'technical_l2'"),  # D-104 R3A
     ("literal_p_method", _m5_method_unknown, ["m5", "p_method"], "Phải là một trong: 'self_report', 'sampling_k5'"),
     ("missing", _no_business_hours, ["business_hours"], "Thiếu trường bắt buộc"),
     ("extra_forbidden", _extra_block, ["extra_block"], "Trường không được phép"),

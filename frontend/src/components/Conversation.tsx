@@ -3,6 +3,7 @@ import logoUrl from "../assets/logo.svg";
 import { AVATAR_CLASS } from "./avatar.ts";
 import { DigestMessage } from "./DigestMessage.tsx";
 import type { Digest, Message } from "./messages.ts";
+import { RejectionText } from "./RejectionText.tsx";
 import { SafeMarkdown } from "./SafeMarkdown.tsx";
 import { Sources } from "./Sources.tsx";
 
@@ -15,14 +16,17 @@ import { Sources } from "./Sources.tsx";
  *  không chạy: chữ đã nằm sẵn trên màn, chỉ đổi sang bản chính thức — không nháy. */
 function AssistantMessage({ message, enter = true }: { message: Message; enter?: boolean }) {
   const [animate] = useState(enter);
+  const plain = <p className="whitespace-pre-line">{message.text}</p>;
   return (
     <div className={`flex items-start gap-3 ${animate ? "motion-safe:animate-rise-in" : ""}`} data-kind={message.kind}>
       <img src={logoUrl} alt="" width={28} height={28} className={AVATAR_CLASS} />
       <div className="flex min-w-0 grow flex-col gap-3 pt-0.5">
         {!message.text.trim() ? null : message.kind === "answer" ? (
           <SafeMarkdown text={message.text} />
+        ) : message.kind === "rejection" ? (
+          <RejectionText text={message.text} fallback={plain} />
         ) : (
-          <p className="whitespace-pre-line">{message.text}</p>
+          plain
         )}
         {message.sources.length > 0 ? <Sources sources={message.sources} /> : null}
       </div>

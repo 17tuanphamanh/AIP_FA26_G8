@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
 from app.llm.errors import PromptContractError
 from app.llm.schemas import SCHEMAS
@@ -42,8 +42,8 @@ class PromptSpec(BaseModel):
     user: str = Field(min_length=1)
 
     @model_validator(mode="after")
-    def _template_matches_vars(self) -> "PromptSpec":
-        if self.schema_name not in SCHEMAS:
+    def _template_matches_vars(self, info: ValidationInfo) -> "PromptSpec":
+        if self.schema_name not in (info.context or {}).get("schemas", SCHEMAS):
             raise ValueError(f"schema {self.schema_name!r} không có trong app/llm/schemas.py")
         if len(set(self.allowed_vars)) != len(self.allowed_vars):
             raise ValueError("allowed_vars có tên trùng")
@@ -80,15 +80,16 @@ class Prompt:
         return str(self.spec.version)  # llm_calls/lineage.prompt_version VARCHAR(16)
 
 
-def load_prompt(path: Path) -> Prompt:
+def load_prompt(path: Path, schemas: Mapping[str, type[BaseModel]] = SCHEMAS) -> Prompt:
+    """`schemas` khác mặc định: prompt có schema nằm ngoài `app.llm` (R4a — schema phiếu ở `risk`, tầng `llm` không được import)."""
     raw = path.read_bytes()
     try:
-        spec = PromptSpec.model_validate(yaml.safe_load(raw.decode("utf-8")))
+        spec = PromptSpec.model_validate(yaml.safe_load(raw.decode("utf-8")), context={"schemas": schemas})
     except ValueError as e:
         raise ValueError(f"{path.name}: {e}") from e
     if spec.id != path.stem:
         raise ValueError(f"{path.name}: id {spec.id!r} phải trùng tên file")
-    return Prompt(spec, SCHEMAS[spec.schema_name], hashlib.sha256(raw).hexdigest())
+    return Prompt(spec, schemas[spec.schema_name],hashlib.sha256(raw).hexdigest())
 
 
 class PromptRegistry:

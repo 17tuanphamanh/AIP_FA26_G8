@@ -473,6 +473,16 @@ def rejection_text(action_type: str, target_phrase: str, reason_code: str | None
     return text if note is None else f"{text} Ghi chú của người duyệt: {note}"
 
 
+def policy_denied_text(action_type: str, target_phrase: str, reason: str | None) -> str:
+    """Tin khi LUẬT cấm (D-104 R3A, B12): không người nào từ chối, không chuyển kỹ thuật viên — nói đúng như vậy. Theo MẪU, không LLM;
+    `reason` = nhãn cố định `escalation_templates.user_reason_rules` theo mã luật (None → bỏ vế lý do). Hành động không nhãn hoặc đích
+    rỗng → câu chung."""
+    label = ACTION_LABELS.get(action_type)
+    what = f"yêu cầu {action_on(label, target_phrase)}" if label is not None and target_phrase else "yêu cầu này"
+    why = f" Lý do chính: {reason}." if reason else ""
+    return f"Theo quy định của công ty, {what} không được phép thực hiện.{why} Mình chưa thực hiện thao tác nào và đã đóng yêu cầu."
+
+
 def rejection_msg(text: str, ref: str | None) -> Msg:
     return {"role": "assistant", "kind": "rejection", "text": text, "ref": ref, "needs": "none"}
 

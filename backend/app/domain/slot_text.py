@@ -7,6 +7,7 @@ Hàm THUẦN, tất định, chạy SAU khi LLM trả câu và TRƯỚC output g
 2. Khoá đứng trơn (ranh giới từ: không dính chữ/số/`_`) → nhãn tiếng Việt `SLOT_LABELS`; khoá không có nhãn → bỏ.
 3. CHỈ khi đã bỏ/thay ≥ 1 chỗ: gộp khoảng trắng đôi, bỏ khoảng trắng trước dấu câu, cắt hai đầu. Câu không có khoá → giữ nguyên từng byte.
 4. Sau khi dọn không còn chữ nào → câu cố định `fallback_question(slot đầu tiên)`.
+5. (26/12) Câu không có khoá mà cũng không có chữ hay số nào ("   ", "?!") → cùng câu cố định đó, số đếm vẫn 0.
 Danh sách khoá = mọi khoá slot hệ thống biết (`config/slots.yaml`, mọi intent) — không chỉ slot đang thiếu.
 """
 
@@ -77,7 +78,7 @@ def describe_missing(missing: Sequence[str], *, action_choices: Sequence[str]) -
 
 
 def scrub_slot_keys(text: str, keys: Iterable[str], first_missing: str | None) -> tuple[str, int]:
-    """(câu đã dọn, số chỗ đã bỏ/thay). Số 0 → trả đúng `text` ban đầu."""
+    """(câu đã dọn, số chỗ đã bỏ/thay). Số 0 → trả đúng `text` ban đầu, trừ câu không có chữ/số nào → câu dự phòng (quy tắc 5)."""
     ordered = sorted(set(keys), key=len, reverse=True)  # khoá dài trước: không cắt dở khoá chứa khoá khác
     out, n = text, 0
     for key in ordered:
@@ -91,7 +92,7 @@ def scrub_slot_keys(text: str, keys: Iterable[str], first_missing: str | None) -
         out, c = re.subn(rf"(?<![\w]){re.escape(key)}(?![\w])", label, out)
         n += c
     if n == 0:
-        return text, 0
+        return (text if any(ch.isalnum() for ch in text) else fallback_question(first_missing)), 0
     out = _SPACE_BEFORE_PUNCT.sub(r"\1", _SPACES.sub(" ", out)).strip()
     if not _HAS_WORD.search(out):
         return fallback_question(first_missing), n

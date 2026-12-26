@@ -36,6 +36,7 @@ from app.graph.ports import (
     DueReminder,
     DueWait,
     OrphanChild,
+    RiskReviews,
     TicketBusy,
     TurnStore,
 )
@@ -79,6 +80,7 @@ class ScanReport:
     failed: int = 0
     reminded: int = 0  # 4c P3: số thông báo nhắc đã gửi (mỗi người nhận một)
     reminder_failed: int = 0  # lỗi phần nhắc — KHÔNG cộng vào `failed` (phần quét hạn)
+    review_overdue: int = 0  # D-104 R2: hồ sơ L1 xác minh vừa quá hạn ở lượt quét này
 
 
 class WorkerJobs:
@@ -95,7 +97,9 @@ class WorkerJobs:
         parent_scan_max: int = PARENT_SCAN_MAX,
         parent_scan_budget_s: float = PARENT_SCAN_BUDGET_S,
         monotonic: Callable[[], float] = time.monotonic,
+        risk_reviews: RiskReviews | None = None,
     ) -> None:
+        self._risk_reviews = risk_reviews
         self._runner = runner
         self._deadlines = deadlines
         self._turns = turns
@@ -136,8 +140,23 @@ class WorkerJobs:
         except Exception:
             log.exception("quét nhắc duyệt lỗi")
             report.reminder_failed += 1
+        await self._scan_risk_reviews(report)
         await self._maybe_scan_parents()
         return report
+
+    async def _scan_risk_reviews(self, report: ScanReport) -> None:
+        """D-104 R2: hạn L1 xác minh đã qua → ghi quá hạn, thả người đang nhận. KHÔNG `deliver_event`: ticket vẫn chờ, không tự duyệt,
+        không tự chuyển. Lỗi bắt riêng."""
+        if self._risk_reviews is None:
+            return
+        try:
+            overdue = await self._risk_reviews.mark_overdue(self._runner.clock.now(), self._batch)
+        except Exception:
+            log.exception("quét hạn xác minh dữ kiện lỗi")
+            return
+        report.review_overdue = len(overdue)
+        if overdue:
+            log.warning("%d hồ sơ xác minh dữ kiện quá hạn, đã thả người nhận", len(overdue))
 
     async def _maybe_scan_parents(self) -> None:
         """T20b P12: lưới vòng cha chạy Ở CUỐI `scan_deadlines` (khuôn nhắc duyệt 4c — không đăng ký job mới: `worker.py` và test M9 ghim

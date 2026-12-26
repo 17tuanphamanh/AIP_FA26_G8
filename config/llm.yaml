@@ -47,6 +47,12 @@ prompt_roles:
   b10_answer: chat_strong
   b09_rewrite_query: chat_fast  # D-80 (11/11): viết lại câu hỏi khi dưới ngưỡng — cùng vai hội thoại như b10_need_type
 
+# M5 rework R4a (D08) — [Đề xuất rà soát], chỉ trên nhánh m5-rework, B12 gọi khi bật ENABLE_RISK_REVIEW (R4b). Bước rà soát B14 mới: 5 mẫu song song, cùng một
+# model. Không phải một vai: không prompt nào khác dùng, `strong` và hai prompt b14_risk_* đã đo giữ nguyên. `model` là tên cố định (như
+# fallback) để đổi STRONG_MODEL không đổi model của bước này; `thinking` tắt ở providers.cloud_a.extra_body (thiếu → từ chối khởi động).
+# timeout_s gồm cả chờ semaphore; deadline_s gồm cả một lần xét lại. Gọi bù tối đa 1 lần mỗi mẫu, ở risk/review_sampler.py.
+b14_review: {provider: cloud_a, model: deepseek-flash, timeout_s: 20, deadline_s: 50, max_tokens: 900, temperature: 0.7, top_p: 1, budget_in: 6000}
+
 # fast: chuỗi dự phòng (vd. [{provider: local, model: <tên cố định>}]) — chưa có local ở Phase 3.
 # strong và chat_strong: KHÔNG fallback (P2 mục 5) — validator từ chối danh sách khác rỗng.
 fallback:

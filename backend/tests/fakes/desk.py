@@ -61,7 +61,7 @@ def harness_runtime(h: GraphHarness) -> RuntimeFactory:
     @asynccontextmanager
     async def factory(*_: Any) -> AsyncIterator[Runtime]:
         yield Runtime(runner=h.runner, deadlines=h.deadlines, turns=h.turns, tickets=h.tickets,
-                      approvals=h.approvals)  # fmt: skip
+                      approvals=h.approvals, risk_reviews=h.risk_reviews if h.risk_review else None)  # fmt: skip
 
     return factory
 
@@ -185,7 +185,7 @@ async def desk_env(
     app = create_app(
         settings, health_checks={}, idp=idp, store=store, sink=sink, alerts=h.alerts,
         runtime=runtime or harness_runtime(h), guard=guard, clock=clock, rate=rate, strategy=strategy, hours_mode=hours,
-        identity_reads=h.identity,
+        identity_reads=h.identity, risk_reviews=h.risk_reviews,
     )  # fmt: skip
     transport = httpx.ASGITransport(app=app, client=("203.0.113.7", 50000))
     async with (

@@ -135,17 +135,35 @@ def _point4_need(row: Mapping[str, Any]) -> list[str]:
 _P4_LLM_DOWN: Final = ("decided_by", "risk_level", "reason", "exit_code", "detail.route", "detail.policy_sha256",
                        "detail.estimator_error")  # fmt: skip
 _P4_LLM_DOWN_VALUES: Final = {"decided_by": "llm", "exit_code": "E5", "detail.route": "ESCALATE_L2"}
+NO_RULE_GATE: Final = "no_rule_fail_closed"  # cùng chữ với b12_assess.NO_RULE_GATE (audit không import node; test so hai hằng)
 
 
 def _llm_down_need(row: Mapping[str, Any]) -> list[str]:
-    """Dòng `LLM_DOWN_KEY` (đường fail-closed khi estimator lỗi — B12 dựng quyết định "sập" `decided_by=llm`, `risk_level=high`,
-    `route=ESCALATE_L2`, `reason=LLM_DOWN_REASON`, `exit_code=E5`, `detail.estimator_error` = tên lớp lỗi). Bắt buộc ≠ null theo thứ tự
+    """Dòng `LLM_DOWN_KEY` (đường fail-closed khi estimator lỗi hoặc không được gọi). Ba hình dạng hợp lệ:
+    - từ R3B, `detail.runtime_gate = no_rule_fail_closed`: vận hành, không luật nào khớp → dừng, không gọi estimator. Đòi đủ như dòng cũ TRỪ
+      `detail.estimator_error`; `decided_by` phải là `rule` (không model nào quyết);
+    - từ D-104 R3A: `detail.route=HITL` (L1 xem) và KHÔNG có `exit_code` — có mã thoát là sai (báo `exit_code`);
+    - dòng CŨ, mô tả dưới đây — vẫn soát như trước.
+
+    B12 dựng quyết định "sập" `decided_by=llm`, `risk_level=high`,
+    `route=ESCALATE_L2`, `reason=LLM_DOWN_REASON`, `exit_code=E5`, `detail.estimator_error` = tên lớp lỗi. Bắt buộc ≠ null theo thứ tự
     `_P4_LLM_DOWN`; `decided_by`, `exit_code`, `detail.route` còn phải ĐÚNG giá trị của `_P4_LLM_DOWN_VALUES` (sai → báo đúng trường
     đó); khoá `detail.all_matched` phải có. `policy_decision`, `matched_rule_id`, `raw_prob`, `p_method`, `detail.thresholds` NULL hợp
     lệ CHỈ ở dòng này (dòng `risk_decided` vẫn theo `_point4_need`, không nới). `detail.strategy` KHÔNG bắt buộc (dòng vận hành trước
     D-67 không có). Dòng `llm_layer_disabled` ghi trước a88617a (01/10) sẽ bị báo thiếu `detail.estimator_error` — đúng sự thật."""
     missing = set(_lacks(row, _P4_LLM_DOWN))
-    wrong = {f for f, want in _P4_LLM_DOWN_VALUES.items() if f not in missing and _get(row, f) != want}
+    wrong: set[str]
+    if _get(row, "detail.runtime_gate") == NO_RULE_GATE:  # R3B
+        missing.discard("detail.estimator_error")
+        want_gate = _P4_LLM_DOWN_VALUES | {"decided_by": "rule"}
+        wrong = {f for f, want in want_gate.items() if f not in missing and _get(row, f) != want}
+    elif _get(row, "detail.route") == "HITL":  # D-104 R3A
+        missing.discard("exit_code")
+        wrong = {"exit_code"} if row.get("exit_code") is not None else set()
+        if "decided_by" not in missing and row.get("decided_by") != "llm":
+            wrong.add("decided_by")
+    else:
+        wrong = {f for f, want in _P4_LLM_DOWN_VALUES.items() if f not in missing and _get(row, f) != want}
     return [f for f in _P4_LLM_DOWN if f in missing or f in wrong] + _lacks(row, (), ["detail.all_matched"])
 
 

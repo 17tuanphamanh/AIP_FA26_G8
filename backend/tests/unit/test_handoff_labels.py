@@ -19,7 +19,7 @@ from app.settings import get_escalation_templates
 
 TEMPLATES = get_escalation_templates()
 THRESHOLD = 0.5
-_CODE_LIKE = re.compile(r"\b(?:E\d|[a-z]+_[a-z_]+|AUTO|HITL|ESCALATE_L2|R\d{2})\b")
+_CODE_LIKE = re.compile(r"\b(?:E\d|[a-z]+_[a-z_]+|AUTO|HITL|ESCALATE_L2|DENY|R\d{2})\b")
 
 
 def _risk(**kw: Any) -> RiskDecision:
@@ -38,7 +38,8 @@ def _why(**state: Any) -> str:
 def test_every_exit_code_and_reason_has_label() -> None:
     assert set(EXIT_LABELS) == set(ExitCode)
     assert REASON_DETAILS <= set(REASON_LABELS), sorted(REASON_DETAILS - set(REASON_LABELS))
-    assert set(ROUTE_LABELS) == {"AUTO", "HITL", "ESCALATE_L2"} and set(DECIDED_BY_LABELS) == {"rule", "llm", "model"}
+    assert set(ROUTE_LABELS) == {"AUTO", "HITL", "ESCALATE_L2", "DENY"}  # DENY: D-104 R3A (luật cấm là kết thúc riêng)
+    assert set(DECIDED_BY_LABELS) == {"rule", "llm", "model"}
     for label in [*EXIT_LABELS.values(), *REASON_LABELS.values(), *ROUTE_LABELS.values(), *DECIDED_BY_LABELS.values()]:
         assert label and not _CODE_LIKE.search(label), label  # nhãn là chữ thường, không lẫn mã
 

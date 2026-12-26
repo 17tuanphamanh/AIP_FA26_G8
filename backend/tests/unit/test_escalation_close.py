@@ -3,7 +3,7 @@
 - Quyền `escalation:handle`: L1 VÀ L2 đóng được ca cấp 2; nhân viên → 403 TRƯỚC 422 thân; D-99: manager (Trưởng IT — chỉ ca cấp 3) qua
   cổng vai trò, thân hợp lệ trên ca cấp 2 → 403 (+ `permission_denied`). Luật cấp 3 + nhận ca: `test_d99_luong_l2.py`.
 - Thứ tự: 401 → 403 → 422 thân (`fields` không tiền tố) → 404 `not_found` → 409 `already_closed` → 422 `fields: ["close_result"]`
-  (`completed` cho ca deny / E5 / E6) → guard (503 khi lỗi; bản che chỉ khoảng trắng / > 1000 → 422 `["note"]`, KHÔNG cắt).
+  (`completed` cho ca deny / E5 trừ `technical_l2` (D-104 R3A) / E6) → guard (503 khi lỗi; bản che chỉ khoảng trắng / > 1000 → 422 `["note"]`, KHÔNG cắt).
 - 200: thân đúng 9 khoá (D-99 thêm `user_message`); `close_note` = bản ĐÃ che; `new_ticket_id` null trừ `reopened_as_new` (D-99 (A):
   tạo ticket THẬT cùng người gửi + cùng nội dung đã che);
   `tickets.close_reason` theo B20:297–301 khi ticket `S_ESCALATED` còn NULL, khác thì giữ nguyên + log.info.
@@ -137,6 +137,25 @@ async def test_completed_on_e5_e6_or_deny_case_422(code: str, deny: bool) -> Non
         _invalid(await _close(env, 1, await _login(env, "long.nh")), "close_result")
         assert esc.rows[0]["closed_at"] is None and _audit(env, "esc-1") == []
         assert env.guard.calls == 0  # luật chặn TRƯỚC khi che ghi chú
+
+
+@pytest.mark.parametrize(
+    ("reason", "deny", "status"),
+    [("technical_l2", False, 200), ("technical_l2", True, 422), ("policy_deny", True, 422), ("policy_deny", False, 422),
+     ("llm_high_risk", True, 422), ("recheck_failed", True, 422), (None, False, 422)],
+)  # fmt: skip
+async def test_only_real_technical_l2_may_complete_an_e5(reason: str | None, deny: bool, status: int) -> None:
+    """D-104 D04 (R3A): E5 `technical_l2` (không phải ca cấm) đóng `completed` được; ca cấm cũ và mọi E5 khác vẫn 422, ca vẫn mở."""
+    async with env_with(("E5", deny)) as (env, esc):
+        esc.rows[0]["reason_detail"] = reason
+        r = await _close(env, 1, await _login(env, "long.nh"))
+        if status == 200:
+            assert r.status_code == 200, r.text
+            assert (r.json()["close_result"], r.json()["close_reason"]) == ("completed", "resolved_after_escalation")
+            assert len(_audit(env, "esc-1")) == 1
+        else:
+            _invalid(r, "close_result")
+            assert esc.rows[0]["closed_at"] is None and _audit(env, "esc-1") == []
 
 
 @pytest.mark.parametrize(

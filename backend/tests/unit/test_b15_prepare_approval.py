@@ -20,6 +20,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 import pytest
+from app.audit.check import required as audit_required
 from app.auth.models import SessionRecord, UserRecord
 from app.auth.ports import AdUser as AuthAdUser
 from app.auth.service import auth_config, lock_policy
@@ -32,7 +33,12 @@ from app.domain.action import Action, FactValue
 from app.domain.approval import Lookup, Roster
 from app.domain.context import RequesterContext, role_from_groups
 from app.domain.exit_codes import REASON_DETAILS
-from app.domain.states import S_ASSESSING, S_ESCALATED, S_PENDING_APPROVAL
+from app.domain.states import (
+    S_ASSESSING,
+    S_ESCALATED,
+    S_PENDING_APPROVAL,
+    S_REJECTED,
+)
 from app.domain.ticket_state import ChunkRef
 from app.graph import effects
 from app.graph.context import RunContext, bind_run
@@ -472,13 +478,21 @@ async def test_x1_x2_graph_real_nodes_reach_pending_with_spec_approver(
 
 async def test_x13_graph_deny_rule_never_reaches_b15(monkeypatch: pytest.MonkeyPatch) -> None:
     """x13 / cổng 4 "deny không tạo phiếu" (1.3, G4-20): luật `deny` tiêm qua monkeypatch (khuôn `test_b12_assess:158`, KHÔNG thêm
-    vào policy.json) → B12 E5, không vào B15: 0 phiếu, 0 thông báo, không dòng audit nào của step B15."""
+    vào policy.json) → không vào B15: 0 phiếu, 0 thông báo, không dòng audit nào của step B15. D-104 D04 (sửa có chủ ý; trước: E5 +
+    escalation): kết thúc `S_REJECTED`, 0 escalation, đúng 1 tin, đủ điểm log 8."""
     verdict = RuleVerdict(matched=True, decision="deny", rule_id="R12", all_matched=["R12", "R19", "R20"], description="Cấm")
     monkeypatch.setattr(b12_assess, "evaluate", lambda action, ctx: verdict)
     h, v = await _graph("nv003", "gia hạn VPN cho máy LAP-0501")
-    assert (v["status"], v["exit_code"]) == (S_ESCALATED, "E5"), h.audit.events("t1")
+    assert (v["status"], v.get("exit_code"), v["close_reason"]) == (S_REJECTED, None, "rejected_by_policy"), h.audit.events("t1")
     [risk] = h.audit.of("t1", "risk_decided")
-    assert risk["policy_decision"] == "deny"
+    assert (risk["policy_decision"], risk["detail"]["route"], risk["to_status"]) == ("deny", "DENY", S_REJECTED)
+    final = h.tickets.final("t1")
+    assert final is not None and (final.final_state, final.close_reason, final.exit_code) == (S_REJECTED, "rejected_by_policy", None)
+    assert ("B20", "closed") in h.audit.events("t1") and h.escalations.of("t1") == []
+    assert len([s for s in h.notifier.sent if s[0] == "t1"]) == h.effects.count("t1", "notify_user") == 1
+    assert [m["kind"] for m in v["conversation"] if m["role"] == "assistant"] == ["rejection"]
+    rows = [{"log_id": i, **r} for i, r in enumerate(h.audit.rows, 1) if r["ticket_id"] == "t1"]
+    assert audit_required("t1", rows, final_state=S_REJECTED) == []  # `audit_check`: điểm 1–8 đủ, kể cả nhánh cấm
     assert not [e for e in h.audit.events("t1") if e[0] == "B15"]
     assert h.approvals.count("t1") == 0 and h.approvals.notified == []
 

@@ -5,6 +5,8 @@ Ba lỗi node phải bắt — `LLMSchemaError`, `LLMUnavailable`, `LLMBudgetExc
 retry của gateway (không bao giờ thành `LLMUnavailable`) và boundary đổi thành E9.
 """
 
+from typing import Literal
+
 from app.core.errors import (
     DomainError,
     LLMBudgetExceeded,
@@ -13,9 +15,22 @@ from app.core.errors import (
 )
 
 __all__ = [
-    "LLMBudgetExceeded", "LLMSchemaError", "LLMUnavailable", "PromptContractError", "PromptVariableError",
+    "LLMBudgetExceeded", "LLMSampleError", "LLMSchemaError", "LLMUnavailable", "PromptContractError", "PromptVariableError",
     "ScriptExhausted",
 ]  # fmt: skip
+
+
+class LLMSampleError(Exception):
+    """Một lần gọi `LLMClient.sample_once` không có câu trả lời (M5 rework R4a). Gateway KHÔNG tự gọi lại: `retry_in` là số giây nên chờ
+    nếu bên gọi còn lượt bù, None = lỗi không bù được. `sent=False` = chưa request nào rời gateway. Nhãn không chứa thân phản hồi."""
+
+    def __init__(
+        self, error: Literal["TIMEOUT", "NETWORK", "PROVIDER"], label: str, *, sent: bool, retry_in: float | None = None
+    ) -> None:
+        super().__init__(f"{error}: {label}")
+        self.error: Literal["TIMEOUT", "NETWORK", "PROVIDER"] = error
+        self.sent = sent
+        self.retry_in = retry_in
 
 
 class PromptVariableError(DomainError):

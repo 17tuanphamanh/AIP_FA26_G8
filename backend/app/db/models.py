@@ -37,6 +37,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from app.domain.context import RequesterContext
 from app.domain.exit_codes import BlockReason, CloseReason, ExitCode
 from app.domain.intents import IT_HELP
+from app.domain.risk_review import REVIEW_REASONS, REVIEW_STATUSES
 from app.domain.states import ALL_STATES, S_ESCALATED, TERMINAL
 from app.domain.ticket_state import ExecutionResult, RiskDecision, TicketState
 
@@ -64,7 +65,7 @@ BLOCK_REASONS = tuple(r.value for r in BlockReason)
 CLOSE_REASONS = tuple(r.value for r in CloseReason)
 STATES = tuple(sorted(ALL_STATES))
 DECIDED_BY = _literal_values(RiskDecision.model_fields["decided_by"].annotation)
-POLICY_DECISIONS = _literal_values(RiskDecision.model_fields["policy_decision"].annotation)
+POLICY_DECISIONS = _literal_values(RiskDecision.model_fields["policy_decision"].annotation)  # `technical_l2`: migration 0020
 RISK_LEVELS = _literal_values(RiskDecision.model_fields["risk_level"].annotation)
 P_METHODS = _literal_values(RiskDecision.model_fields["p_method"].annotation)
 ROLLBACK_STATUSES = _literal_values(ExecutionResult.model_fields["rollback_status"].annotation)
@@ -107,6 +108,7 @@ SIDE_EFFECT_KINDS = (  # P7 2.8
     "notify_user", "notify_approver", "deadline_set", "approval_create",
     "child_create", "child_submit", "escalation_create", "child_event",
     "security_event",  # migration 0007 (phase3 mục 8.2): injection_detected ghi qua effects.once
+    "risk_review_create",  # migration 0019 (D-104, R2): mở hồ sơ chờ L1 xác minh
 )  # fmt: skip
 NOTICE_KINDS = ("answer", "question", "result", "rejection", "escalation")  # P7 2.9
 NOTICE_NEEDS = ("none", "answer", "confirm")  # P7 2.9
@@ -847,8 +849,8 @@ class EmailOutbox(Base):
 
 class M5StrategyChange(Base):
     """Lịch sử đổi chiến lược M5 lúc vận hành. CHỈ GHI THÊM (trigger `forbid_mutation` chặn UPDATE/DELETE/TRUNCATE; `app_rw` chỉ
-    SELECT, INSERT). Chiến lược hiện hành = dòng có `id` lớn nhất; chưa có dòng nào → `hybrid` (xử lý ở code). Tập giá trị hợp lệ
-    ở `risk/strategy.RUNTIME_SELECTABLE`, không chép thành CHECK (một nguồn)."""
+    SELECT, INSERT). Chiến lược hiện hành = dòng có `id` lớn nhất; chưa có dòng nào → `hybrid` (xử lý ở code). Tập giá trị ghi
+    được ở `risk/strategy.RUNTIME_SELECTABLE`, không chép thành CHECK (một nguồn). Dòng cũ có thể mang `hybrid_guarded` (trước R3B)."""
 
     __tablename__ = "m5_strategy_changes"
 
@@ -873,3 +875,62 @@ class TicketHidden(Base):
     user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.user_id"), primary_key=True)
     ticket_id: Mapped[str] = mapped_column(String(64), ForeignKey("tickets.ticket_id"), primary_key=True)
     hidden_at: Mapped[datetime] = _now()
+
+
+# ---- 27. risk_reviews (D-104, M5 rework R2) — migration 0019 ---------------------------------------------------------------
+
+
+class RiskReview(Base):
+    """Hồ sơ chờ L1 XÁC MINH dữ kiện (không phải phiếu duyệt: không có cột quyết định duyệt). Mỗi ticket tối đa một hồ sơ đang mở.
+    `dossier`, `bindings` chỉ chứa mã mục, nguồn, tên tài nguyên — không câu người dùng, không chữ ghi chú, không phản hồi model.
+    `version` = khoá lạc quan của dòng; `dossier_version` + `dossier_hash` = hồ sơ L1 đã đọc."""
+
+    __tablename__ = "risk_reviews"
+    __table_args__ = (
+        check_in("status", REVIEW_STATUSES),
+        check_in("reason", REVIEW_REASONS),
+        check_in("suggested_route", ("APPROVAL", "ESCALATE_L2")),
+        CheckConstraint("version >= 1 AND dossier_version >= 1", name="versions"),
+        CheckConstraint("calls BETWEEN 0 AND 10", name="calls"),
+        CheckConstraint(
+            "(votes_approval IS NULL AND votes_escalate_l2 IS NULL AND suggested_route IS NULL) "
+            "OR (votes_approval IS NOT NULL AND votes_escalate_l2 IS NOT NULL "
+            "AND votes_approval >= 0 AND votes_escalate_l2 >= 0 AND votes_approval + votes_escalate_l2 = 5)",
+            name="votes",
+        ),
+        CheckConstraint("(claimed_by IS NULL) = (claimed_at IS NULL)", name="claimed_pair"),
+        CheckConstraint("(status = 'open') = (claimed_by IS NULL)", name="claimed_iff_not_open"),
+        CheckConstraint(
+            "(status = 'verified') = (verified_by IS NOT NULL AND verified_at IS NOT NULL AND bindings IS NOT NULL)",
+            name="verified_complete",
+        ),
+        Index(
+            "ux_risk_reviews_one_active", "ticket_id", unique=True, postgresql_where=text("status IN ('open', 'claimed')")
+        ),
+        Index("ux_risk_reviews_ticket_dossier", "ticket_id", "dossier_version", unique=True),
+        Index("ix_risk_reviews_active_deadline", "deadline", postgresql_where=text("status IN ('open', 'claimed')")),
+    )
+
+    review_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    ticket_id: Mapped[str] = _ticket_fk()
+    requested_for: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'open'"))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    dossier_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    dossier_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    dossier: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    policy_version: Mapped[str | None] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    calls: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    votes_approval: Mapped[int | None] = mapped_column(Integer)
+    votes_escalate_l2: Mapped[int | None] = mapped_column(Integer)
+    suggested_route: Mapped[str | None] = mapped_column(String(16))
+    no_assignee: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    overdue_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claimed_by: Mapped[str | None] = _user_fk()
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_by: Mapped[str | None] = _user_fk()
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bindings: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+    created_at: Mapped[datetime] = _now()

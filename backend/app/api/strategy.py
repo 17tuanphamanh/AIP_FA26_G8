@@ -6,10 +6,11 @@ null). `PUT` (quyền `policy:edit` + đăng nhập lại ≤ `reauth_minutes`, 
 `reauth_required` → 422 `{"error":"invalid_request","fields":["strategy"|"reason"]}` → 409 `same_as_current` → privacy guard (503) → ghi.
 `reason` 10–500 ký tự SAU khi cắt khoảng trắng, đi qua privacy guard (bảng chỉ ghi thêm — chữ đã ghi không xoá được). Ghi MỘT
 transaction: dòng `m5_strategy_changes` + `security_events` `policy_saved` với `detail = {kind: "m5_strategy", from, to}`.
-`GET …/history?limit=` (1–200, mặc định 50): mới nhất trước; `strategy_from` = dòng liền trước (dòng đầu → `hybrid`).
+`GET …/history?limit=` (1–200, mặc định 50): mới nhất trước; `strategy_from` = dòng liền trước (dòng đầu → `hybrid`). Dòng cũ có thể mang
+`hybrid_guarded` (chọn được tới trước R3B của D-104) — trả nguyên giá trị đã ghi, không quy đổi.
 
 `snapshot_for_new_ticket` (gọi ở `POST /api/tickets`): EVAL_MODE → chiến lược từ env (`Settings.strategy`), BỎ QUA DB, `source='eval'`;
-còn lại → dòng mới nhất của `m5_strategy_changes` (ngoài `RUNTIME_SELECTABLE` — không được xảy ra — thì `hybrid` + log cảnh báo; đọc DB
+còn lại → dòng mới nhất của `m5_strategy_changes` (ngoài `RUNTIME_SELECTABLE`, vd `hybrid_guarded` cũ, thì `hybrid` + log cảnh báo; đọc DB
 lỗi → 503 `strategy_unavailable`, không tạo ticket — khuôn `checkpoint_unavailable` của `GET /api/tickets/{id}`);
 `source='sim'` CHỈ khi request có header `X-Sim-Run` VÀ `APP_ENV` ∈ {dev, test} (ngoài dev/test bỏ qua header), còn lại `'real'`.
 """
@@ -91,7 +92,8 @@ class StrategyIn(BaseModel):
 
 
 def effective(current: StrategyChange | None) -> str:
-    """Chiến lược hiện hành: chưa có dòng → `hybrid`; giá trị ngoài `RUNTIME_SELECTABLE` (không được xảy ra) → `hybrid` + cảnh báo."""
+    """Chiến lược hiện hành: chưa có dòng → `hybrid`; giá trị ngoài `RUNTIME_SELECTABLE` (vd `hybrid_guarded` ghi trước R3B) → `hybrid` +
+    cảnh báo. Dòng đã ghi không bị sửa; lịch sử trả giá trị gốc."""
     if current is None:
         return DEFAULT_STRATEGY
     if current.strategy not in RUNTIME_SELECTABLE:
@@ -140,7 +142,9 @@ async def put_strategy(
     desk: Annotated[Desk, Depends(get_desk)],
 ) -> StrategyState:
     body = await parse_body(request, StrategyIn)
-    if body.strategy == effective(await desk.strategy.current()):
+    current = await desk.strategy.current()
+    # So với giá trị ĐÃ GHI: dòng cũ `hybrid_guarded` đang chạy như `hybrid`, quản lý vẫn ghi được `hybrid` để chốt lại (không 409).
+    if body.strategy == (current.strategy if current is not None else DEFAULT_STRATEGY):
         raise HTTPException(409, "same_as_current")
     redacted = await redact(desk, request, body.reason)
     if redacted.secrets_found:

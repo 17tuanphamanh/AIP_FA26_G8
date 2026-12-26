@@ -18,7 +18,7 @@ class RiskContext(BaseModel, frozen=True):
 
 class RuleVerdict(BaseModel):
     matched: bool
-    decision: Literal["allow", "approval_required", "deny"] | None
+    decision: Literal["allow", "approval_required", "deny", "technical_l2"] | None
     rule_id: str | None
     all_matched: list[str]
     description: str | None

@@ -633,6 +633,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/risk-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Risk Reviews */
+        get: operations["list_risk_reviews_api_risk_reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/risk-reviews/{review_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim Risk Review */
+        post: operations["claim_risk_review_api_risk_reviews__review_id__claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/risk-reviews/{review_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Risk Review */
+        post: operations["verify_risk_review_api_risk_reviews__review_id__verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tickets/{ticket_id}/trace": {
         parameters: {
             query?: never;
@@ -1255,6 +1306,8 @@ export interface components {
             /** Fields */
             fields: string[];
         };
+        /** @enum {string} */
+        ItemState: "known" | "unknown" | "expired";
         /** Kb */
         Kb: {
             /** Alias */
@@ -1314,6 +1367,13 @@ export interface components {
             user_id: string | null;
             /** Full Name */
             full_name: string | null;
+        };
+        /** ManualReview */
+        ManualReview: {
+            /** Ticket Id */
+            ticket_id: string;
+            /** Reason */
+            reason: ("POLICY_GAP" | "MISSING_CONTEXT" | "INVALID_DATA") | null;
         };
         /** MatchedRule */
         MatchedRule: {
@@ -1519,6 +1579,105 @@ export interface components {
         };
         /** @enum {string} */
         Result: "approved" | "rejected" | "completed" | "confirmed_denial" | "reopened_as_new" | "in_progress" | "raised";
+        /** RiskReviewAccepted */
+        RiskReviewAccepted: {
+            /** Review Id */
+            review_id: number;
+            /** Ticket Id */
+            ticket_id: string;
+            /**
+             * Status
+             * @default accepted
+             * @constant
+             */
+            status: "accepted";
+        };
+        /** RiskReviewItemOut */
+        RiskReviewItemOut: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fact" | "note";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "backend" | "l1";
+            state: components["schemas"]["ItemState"];
+            /** Expires At */
+            expires_at: string | null;
+        };
+        /** RiskReviewOut */
+        RiskReviewOut: {
+            /** Review Id */
+            review_id: number;
+            /** Ticket Id */
+            ticket_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "claimed" | "verified";
+            /**
+             * Handoff Status
+             * @constant
+             */
+            handoff_status: "REVIEW_REQUIRED";
+            /** Reason */
+            reason: string;
+            /** Version */
+            version: number;
+            /** Dossier Version */
+            dossier_version: number;
+            /** Dossier Hash */
+            dossier_hash: string;
+            /** Policy Version */
+            policy_version: string | null;
+            /** Targets */
+            targets: string[];
+            /** Items */
+            items: components["schemas"]["RiskReviewItemOut"][];
+            /** Calls */
+            calls: number;
+            /** Votes Approval */
+            votes_approval: number | null;
+            /** Votes Escalate L2 */
+            votes_escalate_l2: number | null;
+            /** Suggested Route */
+            suggested_route: ("APPROVAL" | "ESCALATE_L2") | null;
+            /** No Assignee */
+            no_assignee: boolean;
+            /**
+             * Deadline
+             * Format: date-time
+             */
+            deadline: string;
+            /** Overdue */
+            overdue: boolean;
+            /** Claimed At */
+            claimed_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Can Claim */
+            can_claim: boolean;
+            /** Can Verify */
+            can_verify: boolean;
+        };
+        /** RiskReviewPage */
+        RiskReviewPage: {
+            /** Manual */
+            manual: components["schemas"]["ManualReview"][];
+            /** Items */
+            items: components["schemas"]["RiskReviewOut"][];
+            /** Has More */
+            has_more: boolean;
+        };
         /**
          * RiskView
          * @description `RiskDecision` (cùng tên trường, cùng enum — một nguồn) + 2 cờ suy ra; FE ghép chữ hiển thị từ các cờ này.
@@ -1530,7 +1689,7 @@ export interface components {
              */
             decided_by: "rule" | "llm";
             /** Policy Decision */
-            policy_decision: ("allow" | "approval_required" | "deny") | null;
+            policy_decision: ("allow" | "approval_required" | "deny" | "technical_l2") | null;
             /** Matched Rule Id */
             matched_rule_id: string | null;
             /** Raw Prob */
@@ -1548,7 +1707,7 @@ export interface components {
              * Route
              * @enum {string}
              */
-            route: "AUTO" | "HITL" | "ESCALATE_L2";
+            route: "AUTO" | "HITL" | "ESCALATE_L2" | "DENY";
             /** Reason */
             reason: string;
             /** Thresholds */
@@ -1569,7 +1728,7 @@ export interface components {
             count: number;
         };
         /** @enum {string} */
-        RuleDecision: "allow" | "approval_required" | "deny";
+        RuleDecision: "allow" | "approval_required" | "deny" | "technical_l2";
         /** @enum {string} */
         ScreenDecision: "safe" | "attack" | "suspected" | "unavailable";
         /** ScreenInfo */
@@ -3574,6 +3733,257 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    list_risk_reviews_api_risk_reviews_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskReviewPage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequestBody"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    claim_risk_review_api_risk_reviews__review_id__claim_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Version */
+                    version: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskReviewOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequestBody"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    verify_risk_review_api_risk_reviews__review_id__verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Version */
+                    version: number;
+                    /** Dossier Hash */
+                    dossier_hash: string;
+                    /** Bindings */
+                    bindings: {
+                        /** Item Id */
+                        item_id: string;
+                        /** Target */
+                        target: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskReviewAccepted"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequestBody"];
                 };
             };
             /** @description Service Unavailable */

@@ -12,6 +12,8 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
+from app.llm.registry import Prompt
+
 type Role = Literal["fast", "strong"]
 type Sensitivity = Literal["public", "internal", "sensitive"]
 type CachePolicy = Literal["default", "bypass"]  # node chỉ được làm cache CHẶT hơn YAML (Q-3d-5)
@@ -61,6 +63,15 @@ class LlmPort(Protocol):
         kb_version: str | None = None,
         keep_tail: Mapping[str, int] | None = None,  # Q1 điểm 2: biến ∈ `trim_vars` → giữ nguyên k ký tự cuối khi phải cắt
     ) -> tuple[T, LLMMeta]: ...
+
+
+class SampleLlmPort(Protocol):
+    """Cổng RIÊNG cho bước rà soát M5 (R4a): đúng một request, trả chữ thô để bên gọi tự kiểm. Không gọi lại, không sửa schema, không
+    đích dự phòng, không cache. Lỗi gọi → `LLMSampleError`. `tags` chỉ gồm mã và số (vào span), không chữ nghiệp vụ."""
+
+    async def sample_once(
+        self, prompt: Prompt, variables: Mapping[str, Any], *, timeout_s: float, tags: Mapping[str, str | int]
+    ) -> tuple[str, LLMMeta]: ...
 
 
 @dataclass(frozen=True)

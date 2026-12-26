@@ -1,10 +1,9 @@
-"""Phase 6 chặng 6C DỪNG 2 — B17 nhận AUTO do LLM (D-42) và `full_auto` (Q-6-8 = C). Viết TỪ ĐẶC TẢ trước code (phase6 bảng 6.4
-c9–c12; 6.1 P4, P6; 6.6 (5), (8); 6.8 Q-6-8 = C điều kiện 2; PLAN-6C TQ-7, TQ-10).
+"""B17 chặn AUTO do LLM trong checkpoint CŨ (D-104 D05, R3A) và `full_auto` (Q-6-8 = C; phase6 bảng 6.4 c9–c12, PLAN-6C TQ-7).
 
-B17 (P6 / TQ-10): ca KHÔNG qua duyệt + luật HIỆN HÀNH (policy + Clock lúc B17) không khớp chỉ được đi tiếp khi
-`state.risk.decided_by == "llm"` ∧ `state.risk.route == "AUTO"` ∧ `state.action_plan_hash == hash_action(action)`; đi tiếp = kiểm người
-(D-15) rồi thực thi, điểm log 7 `action_plan_hash_matched = True`. Ngược lại giữ E5 `recheck_failed` (`detail.recheck="not_approved"`).
-Kiểm lại luật vẫn chạy TRƯỚC: luật hiện hành `deny` / `approval_required` → E5 dù LLM đã cho AUTO.
+Trước R3A (D-42) B17 cho chạy khi `risk` llm/AUTO ∧ hash khớp ∧ đã hiệu chỉnh. Nay ngoại lệ đó GỠ HẲN: ca không qua duyệt chỉ chạy khi luật
+HIỆN HÀNH (policy + Clock lúc B17) `allow`; còn lại → E5 `recheck_failed` (`detail.recheck="not_approved"`), 0 lời gọi ghi. Checkpoint cũ
+llm/AUTO thêm `detail.legacy_llm_auto=true` + ghi chú cho người nhận. Các ca c9 dưới đây dùng ĐÚNG state từng chạy được theo D-42.
+Luật hiện hành `deny` / `technical_l2` / `approval_required` → E5 như cũ.
 
 `full_auto` (P4 / TQ-7, chỉ EVAL): B12 không gọi `evaluate`, không gọi estimator, không dựng `RiskDecision` (`risk = None`); điểm 4
 `detail` ĐÚNG 3 khoá `{strategy: "full_auto", route: "AUTO", policy_sha256}`, cột `decided_by` NULL; `goto S_EXECUTING` → B17; KHÔNG đặt
@@ -30,7 +29,7 @@ from app.domain.action import Action
 from app.domain.context import RequesterContext
 from app.domain.risk_factors import FactorCode
 from app.domain.states import S_ASSESSING, S_CONFIRMING, S_ESCALATED, S_EXECUTING
-from app.domain.ticket_state import ExecutionResult, RiskDecision
+from app.domain.ticket_state import RiskDecision
 from app.executor.plan_executor import PlanExecutor
 from app.graph.builder import wrap_node
 from app.graph.context import RunContext, bind_run
@@ -88,6 +87,20 @@ def _account_colleague() -> Action:
     return t24_action("reset_password", rf=COLLEAGUE, params={"account_type": "ad"},
                       facts={"target_user_status": "active", "target_account_privilege": "standard_user",
                              "target_is_service_account": False})  # fmt: skip
+
+
+def _account_admin() -> Action:
+    """R04 (approval_required): đặt lại mật khẩu tài khoản QUẢN TRỊ của đồng nghiệp."""
+    return t24_action("reset_password", rf=COLLEAGUE, params={"account_type": "ad"},
+                      facts={"target_user_status": "active", "target_account_privilege": "admin",
+                             "target_is_service_account": False})  # fmt: skip
+
+
+def _software_local_admin() -> Action:
+    """R15 (approval_required): phần mềm cần quyền quản trị máy, cài cho người khác."""
+    return t24_action("install_software", rf=COLLEAGUE,
+                      facts={"in_catalog": True, "license_paid": False, "requires_local_admin": True,
+                             "device_owner_is_requester": False})  # fmt: skip
 
 
 def _software_other_device() -> Action:
@@ -159,8 +172,8 @@ def rule_risk(route: str) -> RiskDecision:
 
 
 def llm_auto_state(action: Action, *, other: bool, **over: Any) -> dict[str, Any]:
-    """State như ngay sau B12 đường LLM → AUTO (c5): `risk` llm/AUTO, `action_plan_hash = hash_action(action)`, KHÔNG
-    `approval_id`/`approval_result`."""
+    """Checkpoint CŨ (trước R3A), ngay sau B12 đường LLM → AUTO: `risk` llm/AUTO, `action_plan_hash = hash_action(action)`, KHÔNG
+    `approval_id`/`approval_result`. B12 hiện hành không tạo được state này."""
     state = _base_state(action, other=other, status=S_EXECUTING)
     state.update(risk=llm_risk("AUTO"), action_plan_hash=hash_action(action))
     state.update(over)
@@ -193,9 +206,10 @@ class Env:
                                  spans=self.h.spans, clock=self.clock, txlog=self.txlog)):  # fmt: skip
             yield
 
-    async def b17(self, state: dict[str, Any]) -> dict[str, Any]:
+    async def b17(self, state: dict[str, Any], *, eval_mode: bool = False) -> dict[str, Any]:
         deps = self.h.deps()
         deps.executor = self.executor
+        deps.eval_mode = eval_mode
         with self.run():
             out: dict[str, Any] = await wrap_node("b17_execute", b17_execute.make(deps))(state)
         return out
@@ -250,7 +264,16 @@ def _est(raw: float) -> RiskEstimate:
                         evidence_trimmed=0)  # fmt: skip
 
 
-# ---- c9: LLM-AUTO, hash khớp, luật hiện hành vẫn không khớp → thực thi ---------------------------------------------------------
+def _assert_legacy_blocked(env: Env, out: dict[str, Any]) -> None:
+    """Checkpoint cũ LLM-AUTO: chặn, có dấu vết riêng và ghi chú cho người nhận; không tra AD, không tạo phiếu."""
+    _assert_e5_recheck_zero_writes(env, out)
+    [row] = env.rows("recheck_failed")
+    assert (row["detail"]["recheck"], row["detail"]["legacy_llm_auto"], row["detail"]["write_calls"]) == ("not_approved", True, 0)
+    assert out["escalation_note"] == b17_execute.LEGACY_LLM_AUTO_NOTE
+    assert env.ad.calls == 0 and env.h.approvals.count("t1") == 0
+
+
+# ---- c9: checkpoint cũ LLM-AUTO, hash khớp, đã hiệu chỉnh, luật hiện hành không khớp → KHÔNG thực thi (D-104 D05) ----------------
 
 C9_CASES = [
     pytest.param(lambda: _vpn(owner=False), False, id="vpn-may-nguoi-khac-G02"),
@@ -261,20 +284,35 @@ C9_CASES = [
 
 
 @pytest.mark.parametrize(("make", "other"), C9_CASES)
-async def test_c9_llm_auto_hash_matches_no_rule_executes(make: Callable[[], Action], other: bool) -> None:
-    """c9 (P6, D-42, Q-6-7): state như sau B12 LLM-AUTO (`risk` llm/AUTO, `policy_decision=None`, `action_plan_hash` khớp, không
-    phiếu), luật hiện hành (trong giờ) vẫn không khớp → kiểm người (D-15, ≥ 1 lời tra AD) → thực thi (≥ 1 lời gọi ghi) → B18
-    `S_CONFIRMING`; `ExecutionResult.action_plan_hash_matched` và điểm log 7 `action_plan_hash_matched` = True; 0 phiếu."""
+@pytest.mark.parametrize("as_checkpoint", [False, True], ids=["model", "dict"])
+async def test_c9_legacy_llm_auto_is_never_executed(make: Callable[[], Action], other: bool, as_checkpoint: bool) -> None:
+    """c9 (sửa có chủ ý theo D-104 D05): state S_EXECUTING cũ đủ mọi điều kiện D-42 (llm/AUTO, `calibrated_prob` 0,05, hash khớp), luật
+    hiện hành không khớp → chặn ở B17, 0 lời gọi ghi, 0 `begun`; cả khi `risk` là dict đọc lại từ checkpoint."""
     env = Env(IN_HOURS)
     action = make()
-    out = await env.b17(llm_auto_state(action, other=other))
+    over = {"risk": llm_risk("AUTO").model_dump(mode="json")} if as_checkpoint else {}
+    out = await env.b17(llm_auto_state(action, other=other, **over))
+    _assert_legacy_blocked(env, out)
+
+
+async def test_c9_replaying_a_blocked_legacy_checkpoint_stays_blocked() -> None:
+    """Chạy lại cùng checkpoint (worker chết giữa chừng) → vẫn chặn, vẫn 0 lời gọi ghi, một dòng audit."""
+    env = Env(IN_HOURS)
+    state = llm_auto_state(_vpn(owner=False), other=False)
+    await env.b17(state)
+    out = await env.b17(state)
+    _assert_legacy_blocked(env, out)
+
+
+async def test_c9_legacy_llm_auto_runs_only_on_current_allow_rule() -> None:
+    """Luật HIỆN HÀNH `allow` (R20) → chạy vì luật cho phép, không vì điểm LLM: hash sai và chưa hiệu chỉnh cũng không đổi kết quả."""
+    env = Env(IN_HOURS)
+    action = _vpn(owner=True)
+    risk = llm_risk("AUTO").model_copy(update={"calibrated_prob": None})
+    out = await env.b17(llm_auto_state(action, other=False, risk=risk, action_plan_hash="0" * 64))
     _assert_executed(env, out, action)
-    assert ExecutionResult.model_validate(out["execution"]).action_plan_hash_matched is True
     [row] = env.rows("executed_ok")
-    assert row["detail"]["action_plan_hash_matched"] is True
-    assert row["detail"]["write_calls"] >= 1
-    assert env.ad.calls >= 1  # D-15: kiểm người vẫn chạy
-    assert env.h.approvals.count("t1") == 0
+    assert (row["detail"]["policy_decision"], row["detail"]["matched_rule_id"]) == ("allow", "R20")
 
 
 async def _approved(env: Env, action: Action) -> str:
@@ -291,15 +329,17 @@ async def _approved(env: Env, action: Action) -> str:
                                     facts={"target_user_status": "active", "target_account_privilege": "standard_user",
                                            "target_is_service_account": False}), False, id="account-R01-allow"),
     pytest.param(_software_own, False, id="software-R11-allow"),
-    pytest.param(_access_grant, True, id="access-grant-khong-luat-da-duyet"),
-    pytest.param(_account_colleague, True, id="account-TC37-da-duyet"),
-    pytest.param(_software_other_device, True, id="software-nguoi-khac-da-duyet"),
+    pytest.param(_access_full, True, id="access-R08-da-duyet"),
+    pytest.param(_account_admin, True, id="account-R04-da-duyet"),
+    pytest.param(_software_local_admin, True, id="software-R15-da-duyet"),
 ])  # fmt: skip
 async def test_c9_env_control_rule_or_approval_paths_execute(
     make: Callable[[], Action], via_approval: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Đối chứng môi trường c9 (không phải hành vi mới): cùng `Env`, cùng loại hành động đi đường CŨ (luật allow, hoặc qua duyệt
-    đủ 3 điều kiện) → thực thi được — chứng minh c9 đỏ chỉ vì cổng D-42, không vì executor/hệ thống ghi giả của intent đó.
+    đủ 3 điều kiện) → thực thi được — chứng minh c9 bị chặn vì thiếu căn cứ luật/duyệt, không vì executor/hệ thống ghi giả của intent đó.
+    R3B (sửa có chủ ý): ca qua duyệt nay là ca luật `approval_required` hiện hành khớp (R08, R04, R15) — phiếu không có luật đứng sau thì bị
+    chặn, xem `test_r3b_approval_without_current_rule_is_never_executed`.
     Soát 12/11: ca qua duyệt bỏ bước [3c] đọc lại fact (fact viết tay ở đây không khớp AD giả của harness) — [3c] có test riêng
     `test_b17_soat_1211.py`."""
     if via_approval:
@@ -315,23 +355,88 @@ async def test_c9_env_control_rule_or_approval_paths_execute(
     _assert_executed(env, out, action)
 
 
-async def test_c9_llm_auto_risk_as_checkpoint_dict_executes() -> None:
-    """c9 (TQ-10 "risk đọc `RiskDecision.model_validate` từ state"): `risk` dạng dict (như đọc lại từ checkpoint/JSON) → cùng kết quả."""
-    env = Env(IN_HOURS)
-    action = _vpn(owner=False)
-    out = await env.b17(llm_auto_state(action, other=False, risk=llm_risk("AUTO").model_dump(mode="json")))
-    _assert_executed(env, out, action)
-    assert ExecutionResult.model_validate(out["execution"]).action_plan_hash_matched is True
-
-
-async def test_c9_llm_auto_beneficiary_terminated_still_e5_person() -> None:
-    """c9 + P6 "Kiểm người (D-15) giữ nguyên": LLM-AUTO hợp lệ nhưng người hưởng lợi (đồng nghiệp) đã nghỉ việc → E5
-    `person_no_longer_valid` (KHÔNG `recheck_failed` — đã qua cổng D-42), 0 lời gọi ghi."""
+async def test_c9_approved_beneficiary_terminated_still_e5_person() -> None:
+    """P6 "Kiểm người (D-15) giữ nguyên" (trước R3A đi bằng LLM-AUTO; nay đi qua duyệt — đường duy nhất tới bước kiểm người khi không có
+    luật allow; R3B: phiếu theo luật R04): người hưởng lợi đã nghỉ việc → E5 `person_no_longer_valid`, 0 lời gọi ghi."""
     env = Env(IN_HOURS, ad_user(ME), ad_user(COLLEAGUE, employment_status="terminated"))
-    out = await env.b17(llm_auto_state(_account_colleague(), other=True))
+    action = _account_admin()
+    state = _base_state(action, other=True, status=S_EXECUTING)
+    state.update(approval_id=await _approved(env, action), approval_result="approved", action_plan_hash=hash_action(action))
+    out = await env.b17(state)
     got = _exit(out)
     assert got == (S_ESCALATED, "E5", "person_no_longer_valid"), (got, env.h.audit.events("t1"))
     assert env.writes_total() == 0 and env.txlog.rows == []
+
+
+# ---- R3B: phiếu đã duyệt mà KHÔNG luật hiện hành nào khớp → không thực thi -------------------------------------------------------
+
+
+def _assert_approval_without_rule(env: Env, out: dict[str, Any], *, legacy: bool) -> None:
+    _assert_e5_recheck_zero_writes(env, out)
+    [row] = env.rows("recheck_failed")
+    assert (row["detail"]["recheck"], row["detail"]["matched_rule_id"], row["detail"]["write_calls"]) == ("approval_without_rule", None, 0)
+    assert row["detail"].get("legacy_llm_approval") is (True if legacy else None)
+    assert out["escalation_note"] == b17_execute.APPROVAL_WITHOUT_RULE_NOTE
+    assert env.ad.calls == 0
+
+
+@pytest.mark.parametrize(("make", "other"), C9_CASES)
+@pytest.mark.parametrize(("risk", "legacy"), [
+    pytest.param(llm_risk("HITL", 0.5), True, id="phieu-do-model-cu"),
+    pytest.param(llm_risk("HITL", 0.5).model_dump(mode="json"), True, id="phieu-do-model-cu-dict"),
+    pytest.param(rule_risk("HITL"), False, id="phieu-do-luat-nay-khong-con-khop"),
+    pytest.param(None, False, id="khong-risk"),
+])  # fmt: skip
+async def test_r3b_approval_without_current_rule_is_never_executed(
+    make: Callable[[], Action], other: bool, risk: Any, legacy: bool
+) -> None:
+    """Phiếu thật (`approved`, hash khớp, có người duyệt) nhưng luật hiện hành không khớp → E5 `approval_without_rule`, 0 lời gọi ghi,
+    0 `begun`, không tra AD. Phiếu mở từ quyết định của model cũ có dấu vết riêng `legacy_llm_approval`."""
+    env = Env(IN_HOURS)
+    action = make()
+    state = _base_state(action, other=other, status=S_EXECUTING)
+    state.update(risk=risk, approval_id=await _approved(env, action), approval_result="approved", action_plan_hash=hash_action(action))
+    _assert_approval_without_rule(env, await env.b17(state), legacy=legacy)
+
+
+async def test_r3b_llm_opened_approval_runs_when_current_rule_backs_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Đối chứng: phiếu mở từ model cũ nhưng luật HIỆN HÀNH (R08) đòi duyệt đúng hành động này → chạy được, vì LUẬT đứng sau phiếu."""
+    monkeypatch.setattr(b17_execute, "fact_recheck_calls", lambda state, rid: [])  # [3c] có test riêng (khuôn c9 đối chứng)
+    env = Env(IN_HOURS)
+    action = _access_full()
+    state = _base_state(action, other=False, status=S_EXECUTING)
+    state.update(risk=llm_risk("HITL", 0.5), approval_id=await _approved(env, action), approval_result="approved",
+                 action_plan_hash=hash_action(action))  # fmt: skip
+    _assert_executed(env, await env.b17(state), action)
+    [row] = env.rows("executed_ok")
+    assert (row["detail"]["policy_decision"], row["detail"]["matched_rule_id"]) == ("approval_required", "R08")
+
+
+@pytest.mark.parametrize("strategy", ["hybrid", "rule_only", "llm_only", "hybrid_guarded"])
+async def test_r3b_eval_path_cannot_write_without_a_rule(strategy: Strategy) -> None:
+    """Chốt không-ghi của đường đánh giá: EVAL_MODE còn chạy model bản cũ (đo số cũ) → B15 → dù có người duyệt, B17 vẫn đòi luật hiện
+    hành → 0 lời gọi ghi. B17 không có ngoại lệ cho EVAL_MODE."""
+    env = Env(IN_HOURS)
+    action = _vpn(owner=False)
+    state = _b12_state(action, other=False)
+    out = await env.b12(state, strategy=strategy, eval_mode=True, estimator=FakeRiskEstimator(_est(0.5)))
+    assert (out["status"], out["next"]) == (S_ASSESSING, "b15_prepare_approval")
+    approved = {**state, **out, "status": S_EXECUTING, "approval_id": await _approved(env, action), "approval_result": "approved",
+                "action_plan_hash": hash_action(action)}  # fmt: skip
+    _assert_approval_without_rule(env, await env.b17(approved, eval_mode=True), legacy=strategy != "rule_only")
+
+
+async def test_technical_l2_now_blocks_even_when_approved(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D-104 D01: luật hiện hành nay `technical_l2` → B17 không chạy dù phiếu đã duyệt, hash khớp (cùng cách với `deny`)."""
+    verdict = RuleVerdict(matched=True, decision="technical_l2", rule_id="RX1", all_matched=["RX1"], description="Kỹ thuật")
+    monkeypatch.setattr(b17_execute, "evaluate", lambda action, ctx: verdict)
+    env = Env(IN_HOURS)
+    action = _access_grant()
+    state = _base_state(action, other=False, status=S_EXECUTING)
+    state.update(approval_id=await _approved(env, action), approval_result="approved", action_plan_hash=hash_action(action))
+    out = await env.b17(state)
+    _assert_e5_recheck_zero_writes(env, out)
+    assert env.rows("recheck_failed")[0]["detail"]["recheck"] == "technical_l2"
 
 
 # ---- c10: thiếu một điều kiện D-42 → E5 recheck_failed, 0 ghi ----------------------------------------------------------------
@@ -399,13 +504,11 @@ async def test_c11_llm_auto_now_after_hours_r18_approval_required_is_e5() -> Non
     assert env.rows("recheck_failed")[0]["detail"]["matched_rule_id"] == "R18"
 
 
-async def test_c11_control_same_state_in_hours_executes() -> None:
-    """Đối chứng c11: cùng state, B17 chạy TRONG giờ → không luật nào → ngoại lệ D-42 → thực thi (chứng minh ca trên E5 là do
-    luật hiện hành, không do state)."""
+async def test_c11_same_state_in_hours_without_rule_is_also_blocked() -> None:
+    """Cùng state, B17 chạy TRONG giờ → không luật nào khớp. D-104 D05 (sửa có chủ ý, trước: ngoại lệ D-42 → thực thi) → vẫn chặn."""
     env = Env(IN_HOURS)
-    action = _vpn(owner=True)
-    out = await env.b17(llm_auto_state(action, other=True))
-    _assert_executed(env, out, action)
+    out = await env.b17(llm_auto_state(_vpn(owner=True), other=True))
+    _assert_legacy_blocked(env, out)
 
 
 async def test_c11_llm_auto_access_full_r08_approval_required_is_e5() -> None:

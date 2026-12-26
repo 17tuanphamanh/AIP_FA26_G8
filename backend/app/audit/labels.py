@@ -27,10 +27,11 @@ E1_INJECTION_SUSPECTED: Final = "Nghi tấn công, cần người xem"
 REASON_LABELS: Final[dict[str, str]] = {
     # Lý do E5
     "recheck_failed": "Kiểm tra lại trước khi thực hiện không đạt",
-    "llm_layer_disabled": "Lớp AI không phản hồi",
+    "llm_layer_disabled": "Chưa đánh giá được rủi ro",  # có cả ca 0 lượt gọi model (D-104 R3B)
     "llm_high_risk": "AI đánh giá rủi ro cao",
     "approval_target_unverified": "Không xác minh được người hưởng lợi",
     "policy_deny": "Không được phép theo chính sách",  # M2 (ĐP 08/11) — như frontend/src/lib/nhan.ts
+    "technical_l2": "Cần kỹ thuật viên điều tra nguyên nhân",  # D-104 R3A
     # Lý do khác (duyệt 26/10 23:45)
     "no_grounding": "Không có tài liệu đủ căn cứ",
     "screening_unavailable": "Chưa kiểm tra an toàn được",
@@ -70,7 +71,10 @@ REASON_LABELS: Final[dict[str, str]] = {
     "recover_exhausted": "Khôi phục không thành công",
 }  # fmt: skip
 
-ROUTE_LABELS: Final[dict[str, str]] = {"AUTO": "Tự xử lý", "HITL": "Chờ IT duyệt", "ESCALATE_L2": "Chuyển kỹ thuật viên L2"}
+ROUTE_LABELS: Final[dict[str, str]] = {
+    "AUTO": "Tự xử lý", "HITL": "Chờ IT duyệt", "ESCALATE_L2": "Chuyển kỹ thuật viên L2",
+    "DENY": "Từ chối theo chính sách",  # D-104 R3A — như frontend/src/lib/nhan.ts
+}  # fmt: skip
 DECIDED_BY_LABELS: Final[dict[str, str]] = {"rule": "Theo luật", "llm": "Theo đánh giá của AI", "model": "Theo model chặn tấn công"}
 OTHER: Final = "Khác"
 

@@ -779,10 +779,10 @@ async def test_f6_f12_openapi_approval_view_schema() -> None:
     risk = schemas["RiskView"]["properties"]
     assert set(risk) == RISK_VIEW_KEYS
     assert _enum_values(spec, risk["decided_by"]) == {"rule", "llm"}
-    assert _enum_values(spec, risk["route"]) == {"AUTO", "HITL", "ESCALATE_L2"}
+    assert _enum_values(spec, risk["route"]) == {"AUTO", "HITL", "ESCALATE_L2", "DENY"}  # D-104 R3A: kiểu FE sinh lại ở R3B
     assert _enum_values(spec, risk["risk_level"]) == {"low", "medium", "high"}
     assert _enum_values(spec, risk["p_method"]) == {"self_report", "sampling_k5"}
-    assert _enum_values(spec, risk["policy_decision"]) == {"allow", "approval_required", "deny"}  # fmt: skip
+    assert _enum_values(spec, risk["policy_decision"]) == {"allow", "approval_required", "deny", "technical_l2"}  # fmt: skip
     for key in ("calibrated", "auto_allowed"):
         assert risk[key].get("type") == "boolean", (key, risk[key])
 

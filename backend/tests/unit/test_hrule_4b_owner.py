@@ -8,8 +8,9 @@ Quy ước như `test_policy_rules_vpn.py`: HITL ↔ `decision == "approval_requ
    "máy không tồn tại → E5" (+ tổ hợp của chúng).
 2. Mỗi luật R17/R18/R19: ≥ 1 ca khớp DƯƠNG với máy CỦA CHÍNH người gửi (không nới lỏng quá tay) + ca suýt khớp vì owner false/thiếu —
    `RiskContext` dựng tay (khuôn `LUAT_C5`, `target_is_other=False` để chỉ còn điều kiện owner của chính luật đó quyết; M-4b-6, M-4b-7).
-3. x5, x6 cấp graph (`GraphHarness(nodes="real")`, B1 → … → B12 thật, VPN giả đọc seed, ScriptedLLM `vpn_scripts`): E5
-   `llm_layer_disabled`, 0 phiếu, 0 lời gọi ghi, không chạm B15.
+3. x5, x6 cấp graph (`GraphHarness(nodes="real")`, B1 → … → B12 thật, VPN giả đọc seed, ScriptedLLM `vpn_scripts`): 0 phiếu, 0 lời gọi
+   ghi. D-104 R3B (sửa có chủ ý): không luật nào khớp → E5 `llm_layer_disabled` ngay ở B12 (R3A: qua B15, chốt P6 chặn → E5
+   `approval_target_unverified`; chốt P6 của B15 có test riêng ở `test_target_guard*.py`).
 """
 
 import json
@@ -126,8 +127,8 @@ HRULE_P7 = [
 
 @pytest.mark.parametrize("dong", HRULE_P7)
 def test_hrule_p7_not_own_device_no_rule_e5(dong: Dong) -> None:
-    """h-rule P7 (Q-4-M): máy không phải của người gửi (người khác / không tồn tại / thiếu fact owner) → KHÔNG luật nào → E5
-    `llm_layer_disabled` ở B12, nhất quán ngày/đêm (G4-16: trước P7 R17/R18/R19 mở phiếu duyệt cho các ca này)."""
+    """h-rule P7 (Q-4-M): máy không phải của người gửi (người khác / không tồn tại / thiếu fact owner) → KHÔNG luật nào, nhất quán
+    ngày/đêm (G4-16: trước P7 R17/R18/R19 mở phiếu duyệt cho các ca này); kết thúc cấp graph: mục 3."""
     action = _action(dong.action_type, dong.device_id, dong.requester.user_id, dong.facts)
     _khong_luat_nao(_qua_build_ctx(dong.requester, action, dong.now))
 
@@ -251,8 +252,8 @@ async def _graph(at: datetime, text: str) -> tuple[GraphHarness, dict[str, Any]]
 def _e5_no_approval_no_write(h: GraphHarness, v: dict[str, Any]) -> None:
     got = (v.get("status"), v.get("exit_code"), v.get("escalation_reason_detail"))
     assert got == (S_ESCALATED, "E5", "llm_layer_disabled"), (got, h.audit.events("t1"))
-    assert ("B13/B14", "llm_layer_disabled") in h.audit.events("t1")
-    assert not [e for e in h.audit.events("t1") if e[0] == "B15"]  # không vào B15
+    assert ("B13/B14", "llm_layer_disabled") in h.audit.events("t1")  # không luật nào → dừng ở B12 (D-104 R3B)
+    assert [e for e in h.audit.events("t1") if e[0] == "B15"] == []  # không tới B15 (R3A: B15 chặn bằng chốt P6)
     assert h.approvals.count("t1") == 0 and h.approvals.notified == []  # 0 phiếu
     assert h.executor.calls["t1"] == 0  # 0 lời gọi ghi
     [esc] = h.escalations.of("t1")

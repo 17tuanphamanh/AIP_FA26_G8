@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 from app.domain.states import (
+    S_ASSESSING,
     S_CLARIFYING,
     S_CLASSIFYING,
     S_CONFIRMING,
@@ -27,7 +28,13 @@ from app.domain.states import (
 )
 from app.graph.context import RunContext, bind_run
 from app.graph.late_event import wake_parent
-from app.graph.nodes import approval_wait, clarify_wait, confirm_wait, parent_reply_wait
+from app.graph.nodes import (
+    approval_wait,
+    clarify_wait,
+    confirm_wait,
+    parent_reply_wait,
+    risk_review_wait,
+)
 from tests.fakes.executor import MemoryTxLog
 from tests.fakes.graph import GraphHarness, MemorySpans
 from tests.unit._t20b import (
@@ -61,7 +68,7 @@ def snapshot(h: GraphHarness) -> dict[str, Any]:
     stores: dict[str, Any] = {
         "audit": h.audit, "effects": h.effects, "notifier": h.notifier, "deadlines": h.deadlines, "approvals": h.approvals,
         "tickets": h.tickets, "escalations": h.escalations, "security_events": h.security_events, "alerts": h.alerts,
-        "txlog": h.txlog, "turns": h.turns,
+        "txlog": h.txlog, "turns": h.turns, "risk_reviews": h.risk_reviews,
     }  # fmt: skip
     out: dict[str, Any] = {}
     for name, store in stores.items():
@@ -90,7 +97,7 @@ class Parked(Exception):
 
 def _state(**over: Any) -> dict[str, Any]:
     base: dict[str, Any] = {"ticket_id": "t1", "turn_id": "T1", "reasoning_loops": 0, "conversation": [], "approval_id": "A1",
-                            "parent_round": 0, "awaiting": {}}  # fmt: skip
+                            "risk_review_id": "1", "parent_round": 0, "awaiting": {}}  # fmt: skip
     return {**base, **over}
 
 
@@ -99,6 +106,7 @@ CASES = [
     pytest.param(approval_wait, S_PENDING_APPROVAL, {"wait": "approval", "approval_id": "A1"}, id="approval_wait"),
     pytest.param(confirm_wait, S_CONFIRMING, {"wait": "confirm"}, id="confirm_wait"),
     pytest.param(parent_reply_wait, S_CONFIRMING, {"wait": "parent_reply"}, id="parent_reply_wait"),
+    pytest.param(risk_review_wait, S_ASSESSING, {"wait": "risk_review", "review_id": "1"}, id="risk_review_wait"),  # D-104 R2
 ]
 
 

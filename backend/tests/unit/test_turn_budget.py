@@ -159,6 +159,7 @@ CALL_SITES: dict[tuple[str, str], str] = {
     ("tools/retry.py", "call_with_retry"): "check_sleep",  # backoff (tool đọc, ml, Qdrant)
     ("ml/client.py", "once"): "cap_timeout",  # mọi endpoint ml-service
     ("llm/client.py", "_run"): "window",  # deadline gateway = min(vai trò, hạn lượt)
+    ("llm/client.py", "_sample"): "window",  # R4a: một request của bước rà soát M5
     ("rag/retriever.py", "retrieve"): "window",
     ("rag/expand.py", "expand"): "window",
     ("rag/retriever.py", "procedure_available"): "window",  # Phase 4 S0-P10: B11 kiểm tài liệu quy trình

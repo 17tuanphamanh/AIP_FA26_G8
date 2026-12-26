@@ -31,6 +31,7 @@ from app.db.escalations import (
     SqlEscalationStore,
 )
 from app.db.tickets import NewTicket, SqlTicketStore
+from app.domain.escalation_close import cannot_complete
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
@@ -178,6 +179,21 @@ async def test_pg_deny_review_reason(rw: AsyncEngine) -> None:
     _, eid = await _escalated(rw, "E5", deny=True)
     closed = await SqlEscalationStore(rw).close(_req(eid, "confirmed_denial", close_reason="resolved_after_deny_review"))
     assert closed is not None and closed.close_reason == "resolved_after_deny_review"
+
+
+async def test_pg_get_carries_reason_detail_for_technical_l2(rw: AsyncEngine) -> None:
+    """D-104 R3A: `get` trả `reason_detail` từ DB → `can_close_escalation` tách được ca kỹ thuật (đóng `completed` được) khỏi ca cấm cũ."""
+    store = SqlEscalationStore(rw)
+    allowed = {}
+    for reason, deny in (("technical_l2", False), ("policy_deny", True)):
+        ticket, _ = await _escalated(rw, "E5", deny=deny)
+        eid = int(await store.create(ticket_id=ticket, exit_code="E5", reason_detail=reason, handoff_note={"request": "x"},
+                                     is_deny_case=deny, created_at=T0))  # fmt: skip
+        head = await store.get(eid)
+        assert head is not None and head.reason_detail == reason
+        allowed[reason] = not cannot_complete("completed", exit_code=head.exit_code, is_deny_case=head.is_deny_case,
+                                              reason_detail=head.reason_detail)  # fmt: skip
+    assert allowed == {"technical_l2": True, "policy_deny": False}
 
 
 async def _state(rw: AsyncEngine, ticket: str, eid: int) -> tuple[Any, ...]:

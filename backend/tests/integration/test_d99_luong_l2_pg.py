@@ -12,6 +12,7 @@
 Mã/ghi chú GIẢ. Database riêng cho module.
 """
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -169,6 +170,69 @@ async def test_raise_then_l3_queue_close_and_tier_guard(rw: AsyncEngine) -> None
         detail: dict[str, Any] = (await conn.execute(text(
             "SELECT detail FROM audit_logs WHERE ticket_id = :t AND event = :e"), {"t": ticket, "e": RAISE_EVENT})).scalar_one()  # fmt: skip
     assert detail == {"escalation_id": eid, "by": L2, "target": "it_manager", "note_length": len(raise_req.note)}
+
+
+# ---- A-09: người khác nhận ca GIỮA lúc đọc và lúc đóng / chuyển cấp ----------------------------------------------------------------
+
+LOST: dict[str, object] = {"close": None, "raise": "taken"}
+
+
+async def _act(store: SqlEscalationStore, action: str, eid: int, by: str) -> object:
+    if action == "close":
+        return await store.close(_close(eid, by))
+    return await store.raise_tier(RaiseRequest(eid, by, "vendor", "Cần thay linh kiện", T0 + timedelta(minutes=30)))
+
+
+async def _snapshot(rw: AsyncEngine, ticket: str, eid: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Cả dòng ca + `tickets.close_reason`, và MỌI dòng audit của ticket."""
+    state = await _one(rw, "SELECT e.*, t.close_reason AS ticket_close_reason FROM escalations e "
+                           "JOIN tickets t ON t.ticket_id = e.ticket_id WHERE e.escalation_id = :e", e=eid)  # fmt: skip
+    async with rw.connect() as conn:
+        rows = (await conn.execute(text("SELECT * FROM audit_logs WHERE ticket_id = :t ORDER BY log_id"), {"t": ticket})).mappings().all()
+    return state, [dict(r) for r in rows]
+
+
+async def _until_blocked(rw: AsyncEngine, task: asyncio.Task[object]) -> None:
+    """Chờ tới khi `task` đứng ở khoá dòng — không thì ca đua không chứng minh gì."""
+    for _ in range(100):
+        assert not task.done(), "lệnh chạy xong mà không gặp khoá"
+        if (await _one(rw, "SELECT count(*) AS n FROM pg_locks WHERE NOT granted"))["n"]:
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail("lệnh không bị khoá dòng chặn")
+
+
+@pytest.mark.parametrize("action", ["close", "raise"])
+async def test_action_after_stale_read_does_not_take_over_new_owner(rw: AsyncEngine, action: str) -> None:
+    store = SqlEscalationStore(rw)
+    ticket, eid = await _escalated(rw)
+    head = await store.get(eid)
+    assert head is not None and head.assigned_to is None  # người A đọc: chưa ai nhận
+    assert await store.claim(ClaimRequest(eid, OTHER, 2, T0 + timedelta(minutes=5))) == "claimed"
+    before = await _snapshot(rw, ticket, eid)
+    assert await _act(store, action, eid, L2) == LOST[action]
+    assert await _snapshot(rw, ticket, eid) == before
+    assert await _act(store, action, eid, OTHER) not in (None, "taken")  # người đang giữ vẫn làm được
+    state, audit = await _snapshot(rw, ticket, eid)
+    assert (state["closed_by"] if action == "close" else state["raised_by"]) == OTHER
+    assert len(audit) == len(before[1]) + 1
+
+
+@pytest.mark.parametrize("action", ["close", "raise"])
+async def test_action_waiting_on_an_uncommitted_claim_loses(rw: AsyncEngine, action: str) -> None:
+    """Lệnh nhận ca chưa commit giữ khoá dòng; lệnh đóng / chuyển của A chờ rồi phải thấy chủ mới."""
+    store = SqlEscalationStore(rw)
+    ticket, eid = await _escalated(rw)
+    state, audit = await _snapshot(rw, ticket, eid)
+    at = T0 + timedelta(minutes=5)
+    async with rw.connect() as conn:
+        await conn.execute(text("UPDATE escalations SET assigned_to = :u, assigned_at = :at WHERE escalation_id = :e"),
+                           {"u": OTHER, "at": at, "e": eid})  # fmt: skip
+        late = asyncio.create_task(_act(store, action, eid, L2))
+        await _until_blocked(rw, late)
+        await conn.commit()
+    assert await late == LOST[action]
+    assert await _snapshot(rw, ticket, eid) == ({**state, "assigned_to": OTHER, "assigned_at": at}, audit)
 
 
 async def test_handling_and_set_new_ticket(rw: AsyncEngine) -> None:

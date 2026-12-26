@@ -51,7 +51,10 @@ describe("t181: handler MSW N-PA — hình dạng hợp đồng (parser FE đọ
       status: 422,
       body: { error: "invalid_request", fields: ["reason"] },
     });
-    expect((await call(strategyHandlers, send("PUT", "/api/admin/strategy", { strategy: "llm_only", reason: "Lý do đủ mười ký tự." }))).body.fields).toStrictEqual(["strategy"]);
+    for (const strategy of ["llm_only", "hybrid_guarded"]) {
+      const refused = await call(strategyHandlers, send("PUT", "/api/admin/strategy", { strategy, reason: "Lý do đủ mười ký tự." }));
+      expect([refused.status, refused.body.fields]).toStrictEqual([422, ["strategy"]]);
+    }
     expect(await call(strategyHandlers, send("PUT", "/api/admin/strategy", { strategy: "hybrid", reason: "Lý do đủ mười ký tự." }))).toStrictEqual({
       status: 409,
       body: { detail: "same_as_current" },
@@ -61,6 +64,7 @@ describe("t181: handler MSW N-PA — hình dạng hợp đồng (parser FE đọ
     expect(parseStrategyView(ok.body)).toMatchObject({ strategy: "rule_only", changed_by: "quan.tm", reason: "Lý do đủ mười ký tự." });
     const history = parseStrategyHistory((await call(strategyHandlers, get("/api/admin/strategy/history?limit=50"))).body);
     expect(history.items[0]).toMatchObject({ strategy_from: "hybrid", strategy_to: "rule_only", changed_by: "quan.tm" });
+    expect(history.items.some((i) => i.strategy_from === "hybrid_guarded")).toBe(true); // dòng cũ vẫn đọc được
     expect(history.truncated).toBe(false);
     expect((await call(strategyHandlers, get("/api/admin/strategy/history?limit=1"))).body.truncated).toBe(true);
     stubMe(READER);
