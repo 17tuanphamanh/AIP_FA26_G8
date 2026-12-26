@@ -208,7 +208,7 @@ def make(deps: NodeDeps) -> NodeFn:
                 )  # fmt: skip
             info["need_type"], info["requester_chosen"] = saved.selected, True
             out = await _continue(state, info, chunks, kb_version, above, saved.selected, chosen=True)
-            return {**out, "need_choice": None}
+            return {**out, "need_choice": None, "requester_confirm_required": saved.selected == "action"}
         try:
             need, meta = await deps.llm.complete(
                 "fast", "b10_need_type",
@@ -230,7 +230,10 @@ def make(deps: NodeDeps) -> NodeFn:
         info["need_type"], info["prompt"] = need.type, f"{meta.prompt_id}@{meta.prompt_version}"
         if deps.enable_requester_choice and need.confidence < deps.constants.TAU_INTENT:
             return await _ask_need_choice(state, info)
-        return await _continue(state, info, chunks, kb_version, above, need.type)
+        out = await _continue(state, info, chunks, kb_version, above, need.type)
+        if deps.enable_requester_choice and out.get("need_type") == "action":
+            out["requester_confirm_required"] = True
+        return out
 
     async def _ask_need_choice(state: Any, info: dict[str, Any]) -> dict[str, Any]:
         run = current_run()
@@ -259,7 +262,8 @@ def make(deps: NodeDeps) -> NodeFn:
         return await goto(
             state, S_CLARIFYING, next_node="clarify_wait", step="B10", event="need_choice_asked",
             audit_detail={**info, "uncertain_mode": True}, need_choice=pending.model_dump(mode="json"),
-            conversation=[question_msg(text, ref)],
+            requester_confirm_required=True,
+            conversation=[{**question_msg(text, ref), "origin": "need_choice"}],
         )  # fmt: skip
 
     async def _continue(
@@ -268,7 +272,7 @@ def make(deps: NodeDeps) -> NodeFn:
     ) -> dict[str, Any]:  # fmt: skip
         if not chosen and need_type == "info" and (state.get("slots") or {}).get("action") in INFO_TO_ACTION_SLOTS:
             info["need_type_override"], need_type = "view_permissions_slot", "action"  # K3 (V22): B3 đã nhận việc xem quyền
-        if not chosen and vpn_status_fallback(state):  # D-100: hỏi trạng thái chứng chỉ máy của mình → kiểm tra (chỉ đọc), không trả lời bằng KB
+        if (not chosen or need_type == "action") and vpn_status_fallback(state):  # D-100: hỏi trạng thái chứng chỉ máy của mình → kiểm tra (chỉ đọc), không trả lời bằng KB
             info["need_type_override"] = "vpn_status_question"
             return await goto(
                 state, S_RETRIEVING, next_node="b11_slots", step="B10", event="needs_action", audit_detail=info,

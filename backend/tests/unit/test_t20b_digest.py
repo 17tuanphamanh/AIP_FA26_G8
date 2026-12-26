@@ -33,6 +33,7 @@ from app.domain.messages import (
     compose_digest,
     reply_text,
 )
+from app.domain.requester_choice import CONSENT_CANCELLED_TEXT, CONSENT_EXPIRED_TEXT
 from app.domain.states import S_BLOCKED, S_ESCALATED, S_REJECTED, S_RESOLVED
 
 T0 = datetime(2026, 10, 15, 3, 0, tzinfo=UTC)
@@ -149,6 +150,21 @@ def test_m2_item_kind_in_four_fe_values(kind: str) -> None:
     [it] = d.msg["items"]
     assert it["kind"] in DIGEST_ITEM_KINDS == ("result", "question", "rejection", "escalation")
     assert it["kind"] == ("result" if kind == "answer" else kind)
+
+
+@pytest.mark.parametrize(("step", "kind", "body", "origin"), [
+    pytest.param("B12", "rejection", CONSENT_CANCELLED_TEXT, "requester_cancelled", id="nguoi-gui-huy"),
+    pytest.param("B12", "rejection", CONSENT_EXPIRED_TEXT, "requester_expired", id="het-han-xac-nhan"),
+    pytest.param("B12", "rejection", "Theo quy định của công ty, yêu cầu này không được phép thực hiện.", None, id="luat-cam"),
+    pytest.param("B16", "rejection", CONSENT_CANCELLED_TEXT, None, id="IT-tu-choi-trung-chu"),
+    pytest.param("B12", "result", CONSENT_CANCELLED_TEXT, None, id="sai-loai"),
+    pytest.param("B12", "rejection", f"{CONSENT_CANCELLED_TEXT} x", None, id="lech-chu"),
+])  # fmt: skip
+def test_m2_requester_stop_has_typed_origin(step: str, kind: str, body: str, origin: str | None) -> None:
+    d = compose_digest([view(1, S_REJECTED, notice(1, "P1-1", kind, "none", body, step=step))], SEEDS, round_no=1)
+    [it] = d.msg["items"]
+    assert it.get("origin") == origin
+    assert set(it) == (ITEM_KEYS if origin is None else ITEM_KEYS | {"origin"})
 
 
 def test_m1_final_round_with_notices_adds_summary_line() -> None:

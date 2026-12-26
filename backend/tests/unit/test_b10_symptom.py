@@ -28,7 +28,7 @@ from tests.fakes.rag import FakeRag
 from tests.fixtures.llm.vpn import vpn_scripts
 
 QUESTION = "VPN của mình không kết nối được báo lỗi 809"
-INTRO = "Mình đã kiểm tra máy LAP-0501: máy đã đăng ký, chứng chỉ VPN còn hạn 5 ngày, nên lỗi không nằm ở chứng chỉ."
+INTRO = "Mình đã kiểm tra máy LAP-0501: máy đã đăng ký, chứng chỉ VPN còn hạn 5 ngày."
 LAST_FAIL = "Lần kết nối gần nhất không thành công."
 CHAU: dict[str, Any] = {
     "device_count": 1, "has_registered_device": True, "device_registered": True, "device_owner_is_requester": True,
@@ -106,12 +106,12 @@ def _row(h: GraphHarness) -> dict[str, Any]:
     ("LAP-0501", {**CHAU, "last_connection_ok": False}, f"{INTRO} {LAST_FAIL}"),
     ("LAP-0501", {**CHAU, "last_connection_ok": True}, INTRO),
     ("LAP-0501", {k: v for k, v in CHAU.items() if k != "cert_days_to_expiry"},
-     "Mình đã kiểm tra máy LAP-0501: máy đã đăng ký, chứng chỉ VPN còn hạn, nên lỗi không nằm ở chứng chỉ."),
+     "Mình đã kiểm tra máy LAP-0501: máy đã đăng ký, chứng chỉ VPN còn hạn."),
     ("LAP-0501", {**CHAU, "cert_days_to_expiry": True},  # bool không phải số ngày
-     "Mình đã kiểm tra máy LAP-0501: máy đã đăng ký, chứng chỉ VPN còn hạn, nên lỗi không nằm ở chứng chỉ."),
+     "Mình đã kiểm tra máy LAP-0501: máy đã đăng ký, chứng chỉ VPN còn hạn."),
     ("lap 0501; DROP", CHAU,  # mã sai mẫu không in ra
-     "Mình đã kiểm tra máy của bạn: máy đã đăng ký, chứng chỉ VPN còn hạn 5 ngày, nên lỗi không nằm ở chứng chỉ."),
-    (None, CHAU, "Mình đã kiểm tra máy của bạn: máy đã đăng ký, chứng chỉ VPN còn hạn 5 ngày, nên lỗi không nằm ở chứng chỉ."),
+     "Mình đã kiểm tra máy của bạn: máy đã đăng ký, chứng chỉ VPN còn hạn 5 ngày."),
+    (None, CHAU, "Mình đã kiểm tra máy của bạn: máy đã đăng ký, chứng chỉ VPN còn hạn 5 ngày."),
 ])  # fmt: skip
 def test_symptom_intro_from_facts_only(device: str | None, facts: dict[str, Any], expected: str) -> None:
     assert symptom_intro(device, facts) == expected
@@ -239,7 +239,7 @@ async def test_graph_chau_valid_cert_error_809_answered_no_question() -> None:
     assert gw.llm.calls_for("b11_clarify_question") == [] and v.get("intended_action") is None
     [msg] = [m for m in v["conversation"] if m.get("kind") == "answer"]
     assert msg["text"].startswith("Mình đã kiểm tra máy LAP-0501: máy đã đăng ký, chứng chỉ VPN còn hạn ")
-    assert "nên lỗi không nằm ở chứng chỉ." in msg["text"]
+    assert "không nằm ở chứng chỉ" not in msg["text"]  # còn hạn không chứng minh lỗi không liên quan tới chứng chỉ
     assert any(s["chunk_id"].startswith("KB-VPN-003#") for s in msg["sources"])
     [row] = h.audit.of("t1", "deflected_info_only")
     assert row["detail"]["symptom_to_info"] is True

@@ -16,8 +16,9 @@ import {
 } from "../routes/employee/multi.ts";
 import { ownEntry } from "../lib/lookup.ts";
 import { AVATAR_CLASS, AVATAR_INDENT } from "./avatar.ts";
-import type { Digest } from "./messages.ts";
+import { type Digest, parseRequesterChoice } from "./messages.ts";
 import { RejectionText } from "./RejectionText.tsx";
+import { RequesterChoiceButtons } from "./RequesterChoice.tsx";
 import { SafeMarkdown } from "./SafeMarkdown.tsx";
 
 // B4EmpDigest — tin tổng hợp của yêu cầu nhiều ý (D-31, P1 §8.2): MỘT tin mỗi lượt, mỗi ý một khối "Ý n – …", MỘT nút
@@ -148,6 +149,9 @@ function DigestBlock({ item, active, sending, draft, error, onChange, newRequest
   const described = error ? errorId : undefined;
   const asks = active && item.needs !== "none";
   const urgent = active && item.kind === "question";
+  const choice = item.kind === "question"
+    ? parseRequesterChoice(item.text, item.step === "B10" ? "need_choice" : item.step === "B12" ? "action_consent" : undefined)
+    : null;
   return (
     <section
       data-testid="digest-item"
@@ -163,6 +167,8 @@ function DigestBlock({ item, active, sending, draft, error, onChange, newRequest
       </div>
       {!item.text.trim() ? null : item.kind === "rejection" ? (
         <RejectionText text={item.text} fallback={<SafeMarkdown text={item.text} />} />
+      ) : choice ? (
+        <p className="whitespace-pre-line wrap-anywhere">{choice.lead}</p>
       ) : (
         <SafeMarkdown text={item.text} />
       )}
@@ -197,7 +203,10 @@ function DigestBlock({ item, active, sending, draft, error, onChange, newRequest
         </>
       ) : null}
 
-      {asks && item.needs === "answer" ? (
+      {asks && item.needs === "answer" ? choice ? (
+        <RequesterChoiceButtons choice={choice} selected={draft.answer} disabled={sending}
+          onSelect={(value) => onChange({ answer: value })} />
+      ) : (
         <>
           <label htmlFor={`${id}-answer`} className="sr-only">
             Trả lời ý {item.index}

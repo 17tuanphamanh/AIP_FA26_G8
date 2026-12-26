@@ -120,7 +120,8 @@ _B18_CATCH = "        except Exception as exc:  # noqa: BLE001 — xem dòng tr�
 _VIA = '        via_approval = bool(state.get("approval_id")) or state.get("approval_result") is not None\n'
 _OUTPUTS = "        return {str(k): v for k, v in value.items() if _valid_output(str(k), v)}\n"
 _WATCH = (
-    "        changed = [f for f in watched if fresh is None or getattr(fresh, f) != getattr(requester, f)]\n"
+    "        identity_fields = tuple(RequesterContext.model_fields) if post_consent else watched\n"
+    "        changed = [f for f in identity_fields if fresh is None or getattr(fresh, f) != getattr(requester, f)]\n"
     "        if fresh is None or changed:\n"
 )
 _PROTO = "    async def has_begun(self, ticket_id: str) -> bool: ...\n"
@@ -133,8 +134,8 @@ _MEM = (
 _DURABILITY = 'DURABILITY: Durability = "sync"  # NGHI-3 — xem docstring module'
 _PERSON = "            if err is not None or data is None or status in INVALID_PEOPLE or ad_disabled:\n"
 _VERDICT = (
-    "        verdict = evaluate(action, build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=hours_mode))"
-    "  # [1] P8: hiện hành\n"
+    "        ctx = build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=hours_mode)\n"
+    "        verdict = evaluate(action, ctx)  # [1] P8: hiện hành\n"
 )
 _MOCK_MW = (
     '    app.middleware("http")(fault_middleware)\n'
@@ -259,8 +260,9 @@ UNIT = [
              [one(B17, _PERSON, "            if False:  # MUTATION M-3h-19\n")],
              UT, ["test_requester_no_longer_valid_is_e5", "test_beneficiary_terminated_is_e5"]),
     Mutation("M-3h-20 B17 kiểm lại theo giờ lúc B1 thay vì Clock hiện hành (P8)",
-             [one(B17, _VERDICT, "        verdict = evaluate(action, build_ctx(state, requester.captured_at, deps.business_hours,"
-                                 " hours_mode=hours_mode))  # MUTATION M-3h-20\n")],
+             [one(B17, _VERDICT, "        ctx = build_ctx(state, requester.captured_at, deps.business_hours,"
+                                 " hours_mode=hours_mode)  # MUTATION M-3h-20\n"
+                                 "        verdict = evaluate(action, ctx)\n")],
              UT, ["test_auto_path_now_after_hours_is_e5"]),
     Mutation("M-3h-21 mock: middleware đếm đăng ký TRƯỚC bơm lỗi (không còn ngoài cùng)",
              [one(MOCK_MAIN, _MOCK_MW, '    app.middleware("http")(count_middleware)  # MUTATION M-3h-21\n'

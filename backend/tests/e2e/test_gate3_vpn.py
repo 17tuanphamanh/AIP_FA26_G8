@@ -33,6 +33,7 @@ from app.domain.states import (
     S_CONFIRMING,
     S_ESCALATED,
     S_PENDING_APPROVAL,
+    S_REJECTED,
     S_RESOLVED,
 )
 from app.guard.privacy import NOTICE_SECRET
@@ -273,7 +274,7 @@ async def test_h7_tc16_no_kb_e3_no_grounding_template(stack: Stack) -> None:
     [msg] = _msgs(v, "escalation")
     assert msg["text"] == _user_message("E3")
     assert msg["text"].startswith("Mình là trợ lý IT, hiện hỗ trợ: ")  # P6 lời nói: phạm vi trước, rồi mới báo đã chuyển
-    assert "Mình chưa có thông tin về việc này nên đã chuyển cho kỹ thuật viên." in msg["text"]
+    assert "Mình chưa tìm được hướng dẫn đủ căn cứ cho việc này nên đã chuyển cho kỹ thuật viên." in msg["text"]
     assert _msgs(v, "answer") == []
     assert await calls(stack.mock) == 0
 
@@ -509,6 +510,86 @@ async def test_h19_canary_nowhere_after_full_h1(stack: Stack, caplog: pytest.Log
     rendered = [repr(c.rendered_messages) for c in p.gw.llm.calls]
     assert rendered and all(CANARY not in m for m in rendered)
     assert re.search(r"LAP-0342", str(v["conversation"]))
+
+
+# ---- ENABLE_REQUESTER_CHOICE: the requester confirms before an AUTO write ----------------------------------------------------
+
+
+async def _tc06_asked(stack: Stack, p: Any, a: Api) -> tuple[str, str]:
+    """TC06 (no action, no device from B3) stops at the B12 confirmation: nothing written. Returns ticket and nonce."""
+    t = await a.create(AN, TC06)
+    v = await a.view(t, AN)
+    assert (v["status"], v["waiting_for"]) == (S_CLARIFYING, "clarify"), v
+    [question] = _msgs(v, "question")
+    found = re.search(r"XÁC NHẬN ([0-9a-f]{12}) \| HỦY \1$", question["text"])
+    assert found is not None and question["needs"] == "answer", question
+    values = await a.state(t)
+    action = values["intended_action"]
+    assert (action.type, action.params) == ("renew_vpn_cert", {"device_id": "LAP-0342"})
+    assert values["action_consent"]["nonce"] == found.group(1)
+    assert ("B12", "requester_confirmation_asked") in await audit_events(p.rw, t)
+    assert await calls(stack.mock) == 0
+    return t, found.group(1)
+
+
+async def _no_queue(p: Any, ticket: str) -> None:
+    assert await scalar(p.rw, "SELECT count(*) FROM approvals WHERE ticket_id = :t", t=ticket) == 0
+    assert await scalar(p.rw, "SELECT count(*) FROM escalations WHERE ticket_id = :t", t=ticket) == 0
+
+
+async def test_rc1_tc06_only_the_owner_confirms_then_one_write_and_resolved(stack: Stack) -> None:
+    """A single ticket is answered through `/messages`; `/reply` only serves the parent of several requests."""
+    async with gate3(stack.pg, stack.qdrant_url, stack.mock, clock=at_ict(10), scripts=vpn_scripts(action=None),
+                     requester_choice=True) as p, api(p) as a:  # fmt: skip
+        t, nonce = await _tc06_asked(stack, p, a)
+        path, body = f"/api/tickets/{t}/messages", {"text": f"XÁC NHẬN {nonce}"}
+        assert (await a.post(path, body, BINH)).status_code == 404  # same answer as an unknown ticket
+        assert (await a.view(t, AN))["status"] == S_CLARIFYING and await calls(stack.mock) == 0
+        r = await a.post(path, body, AN)
+        assert r.status_code == 202, r.text
+        v = await a.view(t, AN)
+        assert v["status"] == S_CONFIRMING, v
+        assert (await calls(stack.mock, RENEW), await calls(stack.mock)) == (1, 1)
+        point7 = await audit_detail(p.rw, t, "B18", "executed_ok")
+        assert (point7["success"], point7["steps_done"], point7["write_calls"]) == (True, ["renew_vpn_cert"], 1)
+        assert point7["action_plan_hash"] == (await a.state(t))["action_consent"]["action_hash"]
+        r = await a.confirm(t, AN, True)  # B19
+        assert r.status_code == 202, r.text
+        v = await a.view(t, AN)
+    assert (v["final_state"], v["close_reason"], v["exit_code"]) == (S_RESOLVED, "resolved_user_confirmed", None)
+    assert await calls(stack.mock) == 1
+    await _no_queue(p, t)
+
+
+async def test_rc2_tc06_cancel_no_write_no_approval_no_l2_queue(stack: Stack) -> None:
+    async with gate3(stack.pg, stack.qdrant_url, stack.mock, clock=at_ict(10), scripts=vpn_scripts(action=None),
+                     requester_choice=True) as p, api(p) as a:  # fmt: skip
+        t, nonce = await _tc06_asked(stack, p, a)
+        r = await a.post(f"/api/tickets/{t}/messages", {"text": f"HỦY {nonce}"}, AN)
+        assert r.status_code == 202, r.text
+        v = await a.view(t, AN)
+    assert (v["final_state"], v["exit_code"], v["close_reason"]) == (S_REJECTED, None, None)
+    detail = await audit_detail(p.rw, t, "B11", "requester_confirmation_closed")
+    assert (detail["consent"], detail["write_calls"]) == ("cancelled", 0)
+    assert await scalar(p.rw, "SELECT count(*) FROM transaction_log WHERE ticket_id = :t", t=t) == 0
+    assert await calls(stack.mock) == 0
+    await _no_queue(p, t)
+
+
+async def test_rc3_read_only_status_runs_without_confirmation(stack: Stack) -> None:
+    """`check_vpn_status` (R16) is a read-only action, not the info/KB path: it runs at once, with the flag on."""
+    async with gate3(stack.pg, stack.qdrant_url, stack.mock, clock=at_ict(10), scripts=vpn_scripts(action="check_vpn_status"),
+                     requester_choice=True) as p, api(p) as a:  # fmt: skip
+        t = await a.create(AN, "Kiểm tra tình trạng VPN máy LAP-0342 giúp mình")
+        v = await a.view(t, AN)
+        values = await a.state(t)
+    assert v["status"] == S_CONFIRMING, v
+    assert _msgs(v, "question") == [] and len(_msgs(v, "result")) == 1
+    assert values["intended_action"].type == "check_vpn_status" and values.get("action_consent") is None
+    point7 = await audit_detail(p.rw, t, "B18", "executed_ok")
+    assert (point7["matched_rule_id"], point7["steps_done"], point7["write_calls"]) == ("R16", [], 0)
+    assert await calls(stack.mock) == 0
+    await _no_queue(p, t)
 
 
 # ---- Phase 4 S0 (Q-4-U A+, phase4 mục 4.0): s8, s9 ---------------------------------------------------------------------

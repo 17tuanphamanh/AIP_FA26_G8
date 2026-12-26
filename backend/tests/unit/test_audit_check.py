@@ -258,6 +258,39 @@ def test_a1_point8_one_good_b20_row_is_enough() -> None:
     assert required(T, rows, final_state="S_RESOLVED") == []
 
 
+# Người gửi hủy / để hết hạn xác nhận: `S_REJECTED` mà `close_reason` và `exit_code` ĐÚNG là null — chỉ đạt khi có dòng B11 khớp.
+
+
+def _stop_row(consent: Any = "cancelled", write_calls: Any = 0, **cols: Any) -> dict[str, Any]:
+    row = _row(18, "B11", "requester_confirmation_closed", {"consent": consent, "write_calls": write_calls},
+               from_status="S_CLARIFYING", to_status="S_REJECTED")  # fmt: skip
+    return {**row, **cols}
+
+
+def _closed_row(consent_stop: Any = "cancelled", final_state: str = "S_REJECTED") -> dict[str, Any]:
+    return _row(19, "B20", "closed", {"consent_stop": consent_stop}, final_state=final_state, close_reason=None, exit_code=None)
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "expired"])
+def test_a1_point8_requester_stop_null_close_reason_ok(outcome: str) -> None:
+    assert required(T, [_stop_row(outcome), _closed_row(outcome)], final_state="S_REJECTED") == []
+
+
+@pytest.mark.parametrize(("rows", "final"), [
+    pytest.param([_closed_row()], "S_REJECTED", id="thieu-dong-B11"),
+    pytest.param([_stop_row("expired"), _closed_row("cancelled")], "S_REJECTED", id="lech-ket-cuc"),
+    pytest.param([_stop_row(), _closed_row(None)], "S_REJECTED", id="B20-khong-ghi-consent_stop"),
+    pytest.param([_stop_row("invalid"), _closed_row("invalid")], "S_REJECTED", id="ket-cuc-la"),
+    pytest.param([_stop_row(write_calls=1), _closed_row()], "S_REJECTED", id="da-ghi"),
+    pytest.param([_stop_row(write_calls=None), _closed_row()], "S_REJECTED", id="khong-biet-so-lan-ghi"),
+    pytest.param([_stop_row(from_status="S_ASSESSING"), _closed_row()], "S_REJECTED", id="sai-trang-thai-vao"),
+    pytest.param([_stop_row(step="B12"), _closed_row()], "S_REJECTED", id="sai-buoc"),
+    pytest.param([_stop_row(), _closed_row(final_state="S_RESOLVED")], "S_RESOLVED", id="sai-trang-thai-cuoi"),
+])  # fmt: skip
+def test_a1_point8_requester_stop_must_match_its_event(rows: list[dict[str, Any]], final: str) -> None:
+    assert required(T, copy.deepcopy(rows), final_state=final) == [Missing(T, 8, 19, ("close_reason|exit_code",))]
+
+
 # ---- a2: điểm áp dụng theo dòng có mặt ------------------------------------------------------------------------------------------------
 
 

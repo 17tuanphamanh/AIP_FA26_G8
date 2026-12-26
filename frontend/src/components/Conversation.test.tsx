@@ -97,3 +97,43 @@ describe("t22: Conversation", () => {
     expect(container.querySelector('[data-kind="answer"] strong')?.textContent).toBe("IKEv2");
   });
 });
+
+describe("xác nhận của người gửi: `origin` chỉ nhận đúng vai trò, đúng kind; mã chỉ ẩn khi đúng nguyên mẫu", () => {
+  const A = "0123456789ab";
+  const B = "ba9876543210";
+  const ask = (first = A, second = first) =>
+    `Xác nhận trước khi thực hiện\nĐặt lại mật khẩu.\nLựa chọn: XÁC NHẬN ${first} | HỦY ${second}`;
+
+  it.each([
+    ["assistant", "question", "action_consent", "action_consent"],
+    ["assistant", "question", "need_choice", "need_choice"],
+    ["assistant", "rejection", "requester_cancelled", "requester_cancelled"],
+    ["assistant", "rejection", "requester_expired", "requester_expired"],
+    ["assistant", "question", "requester_cancelled", undefined],
+    ["assistant", "rejection", "action_consent", undefined],
+    ["assistant", "question", "triage", undefined],
+    ["assistant", "rejection", "__proto__", undefined],
+    ["user", "rejection", "requester_cancelled", undefined],
+  ])("%s / %s / %s → %s", (role, kind, origin, expected) => {
+    expect(normalizeConversation([{ role, kind, origin, text: "x" }])[0]?.origin).toBe(expected);
+  });
+
+  const shown = (message: Record<string, unknown>) =>
+    render(<Conversation messages={normalizeConversation([{ role: "assistant", kind: "question", ...message }])} />).container.textContent;
+
+  it("đúng nguyên mẫu + đúng origin → ẩn dòng lựa chọn có mã", () => {
+    const text = shown({ text: ask(), origin: "action_consent" });
+    expect(text).toContain("Đặt lại mật khẩu.");
+    expect(text).not.toContain(A);
+    expect(text).not.toContain("Lựa chọn");
+  });
+
+  it.each([
+    ["thiếu origin", { text: ask() }],
+    ["origin của câu hỏi khác", { text: ask(), origin: "need_choice" }],
+    ["hai mã lệch nhau", { text: ask(A, B), origin: "action_consent" }],
+    ["có chữ sau mã", { text: `${ask()}\nthêm`, origin: "action_consent" }],
+  ])("%s → hiện nguyên văn", (_name, message) => {
+    expect(shown(message)).toContain(`XÁC NHẬN ${A}`);
+  });
+});

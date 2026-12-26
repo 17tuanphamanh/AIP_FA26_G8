@@ -115,12 +115,14 @@ class Parts:
     proactive: bool = True
     review: bool = False
     qdrant_override: str | None = None  # h8: Qdrant "tắt" = URL không ai nghe
+    requester_choice: bool = False  # ENABLE_REQUESTER_CHOICE: người gửi xác nhận trước lệnh ghi AUTO
 
     def settings(self) -> Settings:
         return auth_settings(
             enable_risk_review=self.review, database_url=self.pg.role("app_rw"), mock_url=self.mock.url, svc_agent_token=self.mock.agent,
             svc_executor_token=self.mock.executor, fake_approver_id="l1_01",
             qdrant_url=self.qdrant_override or self.qdrant_url, enable_proactive_diagnosis=self.proactive,
+            enable_requester_choice=self.requester_choice,
         )  # fmt: skip
 
 
@@ -244,6 +246,7 @@ async def worker(parts: Parts) -> AsyncIterator[WorkerJobs]:
 async def gate3(
     pg: PgUrls, qdrant_url: str, mock: MockServer, *, clock: FakeClock, scripts: dict[str, Script],
     review: bool = False, proactive: bool = True, qdrant_override: str | None = None, ml: FakeMlService | None = None,
+    requester_choice: bool = False,
 ) -> AsyncIterator[Parts]:  # fmt: skip
     """`ml`: ml-service giả riêng (vd `FakeMlService(rerank_score=0.05)` — Phase 4 s8 ép điểm truy hồi thấp)."""
     rw = create_async_engine(pg.role("app_rw"))
@@ -251,7 +254,7 @@ async def gate3(
                       cache_mode="bypass")  # fmt: skip
     try:
         yield Parts(pg, qdrant_url, mock, clock, gw, rw, ml=ml or FakeMlService(), proactive=proactive,
-                    review=review, qdrant_override=qdrant_override)  # fmt: skip
+                    review=review, qdrant_override=qdrant_override, requester_choice=requester_choice)  # fmt: skip
     finally:
         await rw.dispose()
 

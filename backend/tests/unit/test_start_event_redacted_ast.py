@@ -219,6 +219,10 @@ def check_call(tree: ast.Module, fn: Fn, outer: list[Fn], call: ast.Call) -> tup
     for key, value in zip(event.keys, event.values, strict=True):
         if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
             raise Unparsable(f"{fn.name}:{call.lineno}: khoá sự kiện không phải chuỗi hằng (hoặc `**`)")
+        if key.value == "actor_id":
+            if not _is_principal_actor(tree, fn, value):
+                bad.append(key.value)
+            continue
         if key.value in TYPED_KEYS or isinstance(value, ast.Constant):
             continue
         if key.value in ROLE_KEYS and isinstance(value, ast.Name) and value.id in roles:
@@ -226,8 +230,6 @@ def check_call(tree: ast.Module, fn: Fn, outer: list[Fn], call: ast.Call) -> tup
         if key.value in HIT_KEYS and _is_hit_form(tree, value, HIT_FUNCS[key.value]):
             continue
         if key.value == REVIEW_KEY and _is_hit_form(tree, value, REVIEW_FUNC, REVIEW_MODULE):
-            continue
-        if key.value == "actor_id" and _is_principal_actor(tree, fn, value):
             continue
         used = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
         (free if used and used <= clean else bad).append(key.value)
@@ -249,8 +251,18 @@ def _is_principal_actor(tree: ast.Module, fn: Fn, value: ast.expr) -> bool:
     for arg in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs):
         if arg.arg != name or arg.annotation is None:
             continue
-        ann = ast.unparse(arg.annotation)
-        return ann.startswith("Annotated[Principal, Depends(require(")
+        ann = arg.annotation
+        if not isinstance(ann, ast.Subscript) or not isinstance(ann.value, ast.Name) or ann.value.id != "Annotated":
+            return False
+        if not isinstance(ann.slice, ast.Tuple) or len(ann.slice.elts) != 2:
+            return False
+        typ, dep = ann.slice.elts
+        return (
+            isinstance(typ, ast.Name) and typ.id == "Principal"
+            and isinstance(dep, ast.Call) and isinstance(dep.func, ast.Name) and dep.func.id == "Depends"
+            and len(dep.args) == 1 and isinstance(dep.args[0], ast.Call)
+            and isinstance(dep.args[0].func, ast.Name) and dep.args[0].func.id == "require"
+        )
     return False
 
 
@@ -524,6 +536,7 @@ async def message(p: Annotated[Principal, Depends(require("ticket:message"))], b
 """
     assert list(scan(ast.parse(source)).values()) == [([], [])]
     assert list(scan(ast.parse(source.replace("p.user_id", "body.user_id"))).values()) == [([], ["actor_id"])]
+    assert list(scan(ast.parse(source.replace("p.user_id", repr("nv001")))).values()) == [([], ["actor_id"])]
     assert list(scan(ast.parse(source.replace('Annotated[Principal, Depends(require("ticket:message"))]', "str"))).values()) == [
         ([], ["actor_id"])
     ]

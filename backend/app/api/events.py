@@ -119,7 +119,7 @@ TABLE: Final[Mapping[tuple[str, str, str | None], Entry]] = {
     ("B8", "retrieval_error", None): Entry((S_("lookup", "failed", "Chưa tra cứu được hướng dẫn"),)),
     ("B9", "no_evidence", None): Entry(
         (S_("lookup", "failed", "Chưa tìm thấy hướng dẫn phù hợp"),),
-        "Chưa có tài liệu nội bộ phù hợp với yêu cầu này",
+        "Chưa tìm được hướng dẫn đủ căn cứ cho yêu cầu này",
     ),
     ("B10", "needs_action", None): Entry(
         (S_("plan", "active", "Đang chuẩn bị thao tác"),), "Yêu cầu cần một thao tác cụ thể trên hệ thống",
@@ -195,6 +195,8 @@ DONE_LABEL: Final[Mapping[str, str]] = {  # `final_state` — cùng chữ với 
     "S_BLOCKED": "Yêu cầu này không thể xử lý tự động",
 }
 DONE_FALLBACK: Final = "Đã xử lý xong"
+# `consent_stop` của checkpoint: người gửi tự dừng — `S_REJECTED` nhưng không phải IT hay luật từ chối.
+REQUESTER_STOP_LABEL: Final[Mapping[str, str]] = {"cancelled": "Bạn đã hủy yêu cầu", "expired": "Đã hết thời gian xác nhận"}
 WAITING_LABEL: Final[Mapping[str, str]] = {
     "clarify": "Cần bạn bổ sung thông tin",
     "approval": "Đang chờ IT duyệt",
@@ -205,7 +207,6 @@ WAITING_LABEL: Final[Mapping[str, str]] = {
 # Dòng audit sinh ra MỘT tin trả lời cho người dùng → loại tin trong `conversation` (digest của cha: giao diện sẵn có lo, không stream).
 MESSAGE_KIND: Final[Mapping[tuple[str, str], str]] = {
     ("B10", "deflected_info_only"): "answer",
-    ("B10", "need_choice_asked"): "question",
     ("B11", "asked"): "question",
     ("B3", "triage_asked"): "question",  # Q1: tin `origin="triage"` — `pick_message` tách khỏi câu hỏi B11
     ("B18", "executed_ok"): "result",
@@ -386,7 +387,10 @@ def pick_message(conversation: Sequence[Mapping[str, Any]], row: FeedRow) -> Map
         return None
     triage = (row.step, row.event) == ("B3", "triage_asked")  # Q1: thứ tự đếm theo (step, event) → chỉ so với tin CÙNG nguồn
     mine = [m for m in conversation if m.get("role") == "assistant" and m.get("kind") == kind
-            and (kind != "question" or (m.get("origin") == TRIAGE_ORIGIN) == triage)]  # fmt: skip
+            and m.get("origin") not in {"requester_cancelled", "requester_expired"}
+            and (kind != "question" or (
+                m.get("origin") not in {"need_choice", "action_consent"} and (m.get("origin") == TRIAGE_ORIGIN) == triage
+            ))]  # fmt: skip
     idx = row.ordinal - 1
     if len(conversation) >= CONVERSATION_CAP and row.total is not None:
         idx -= max(0, row.total - len(mine))
@@ -470,7 +474,8 @@ async def _stream(
         if existing is None:
             existing = {}
             for m in conversation:
-                if m.get("role") == "assistant" and isinstance(m.get("kind"), str):
+                if (m.get("role") == "assistant" and isinstance(m.get("kind"), str)
+                        and m.get("origin") not in {"need_choice", "action_consent", "requester_cancelled", "requester_expired"}):
                     existing[m["kind"]] = existing.get(m["kind"], 0) + 1
         drained = True
         for row in rows:
@@ -503,7 +508,7 @@ async def _stream(
             waiting = WAITING_FOR.get(snap.next[0]) if snap.next else None
             finished = ticket is not None and ticket.final_state is not None and not snap.next
             if finished or waiting is not None:
-                yield _terminal(desk, ticket.final_state if ticket else None, waiting, finished)
+                yield _terminal(desk, ticket.final_state if ticket else None, waiting, finished, values.get("consent_stop"))
                 return
         if time.monotonic() - last_sent >= heartbeat_s:
             yield b": hb\n\n"
@@ -511,10 +516,11 @@ async def _stream(
         await asyncio.sleep(poll_s)
 
 
-def _terminal(desk: Desk, final_state: str | None, waiting: str | None, finished: bool) -> bytes:
+def _terminal(desk: Desk, final_state: str | None, waiting: str | None, finished: bool, consent_stop: str | None = None) -> bytes:
     at = _iso(desk.clock.now())
     if finished:
-        label = DONE_LABEL.get(final_state or "", DONE_FALLBACK)
+        stop = REQUESTER_STOP_LABEL.get(consent_stop or "") if final_state == "S_REJECTED" else None
+        label = stop or DONE_LABEL.get(final_state or "", DONE_FALLBACK)
         return frame(_event("done", "done", label, at), None)
     assert waiting is not None
     return frame(_event("waiting", waiting, WAITING_LABEL[waiting], at, {"waiting_for": waiting}), None)

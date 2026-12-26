@@ -211,9 +211,16 @@ def _point8(ticket_id: str, rows: Sequence[Mapping[str, Any]]) -> list[Missing]:
     # ∈ `AGGREGATE_STATUSES` (giá trị lạ / thiếu cả ba → vẫn thiếu), CHỈ khi ticket là CHA. "Là cha" lấy từ chính `rows` (dòng audit của
     # ticket): có dòng B5 `split_into_<n>_children` (B3/B5 tách ý — `b03_classify._split`); lá và con không bao giờ có dòng này.
     parent = any(r.get("step") == "B5" and re.fullmatch(r"split_into_\d+_children", str(r.get("event"))) for r in rows)
+    requester_stops = {
+        _get(r, "detail.consent") for r in rows
+        if (r.get("step"), r.get("event"), r.get("from_status"), r.get("to_status"))
+        == ("B11", "requester_confirmation_closed", "S_CLARIFYING", "S_REJECTED")
+        and _get(r, "detail.consent") in {"cancelled", "expired"} and _get(r, "detail.write_calls") == 0
+    }
     lacks = [
         _lacks(r, ["final_state"]) + ([] if r.get("close_reason") is not None or r.get("exit_code") is not None
                                       or parent and _get(r, "detail.aggregate_status") in AGGREGATE_STATUSES
+                                      or (r.get("final_state") == "S_REJECTED" and _get(r, "detail.consent_stop") in requester_stops)
                                       else ["close_reason|exit_code"])
         for r in closed
     ]  # fmt: skip

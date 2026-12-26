@@ -1,7 +1,8 @@
 // Trạng thái ticket cho NHÂN VIÊN (KH mục 5, 4.2): nhãn thường, KHÔNG BAO GIỜ hiện mã `S_*`; E0 (`S_BLOCKED`) chỉ câu
 // trung tính, không chữ nào gợi ý đã phát hiện tấn công [Chốt 7.1]. 14 trạng thái: backend/app/domain/states.py. 4 trạng thái
 // kết thúc đổi theo bảng từ ngữ ĐP 26/10 23:10 (NGU-1: "Đã giải quyết", "Đã chuyển kỹ thuật viên", "Chờ IT duyệt", "Bị từ chối").
-import type { HandlingView, TicketView } from "../../api/types.ts";
+import type { HandlingView, RequesterStop, TicketView } from "../../api/types.ts";
+import type { Message } from "../../components/messages.ts";
 import { ownEntry } from "../../lib/lookup.ts";
 
 export const STATUS_LABEL: Readonly<Record<string, string>> = {
@@ -38,6 +39,27 @@ export const FINAL_NOTE: Readonly<Record<string, string>> = {
 
 /** D-104 R3: luật từ chối (`close_reason = rejected_by_policy`) — không người nào từ chối, nên không dùng câu "không được duyệt". */
 export const POLICY_REJECTED_NOTE = "Yêu cầu không được phép theo chính sách. Lý do nằm trong cuộc trò chuyện ở trên.";
+
+/** Người gửi tự hủy / để hết hạn xác nhận: cũng `S_REJECTED` nhưng không phải IT hay luật từ chối. */
+export const REQUESTER_STOP_LABEL: Readonly<Record<RequesterStop, string>> = {
+  requester_cancelled: "Bạn đã hủy yêu cầu",
+  requester_expired: "Đã hết thời gian xác nhận",
+};
+export const REQUESTER_STOP_NOTE: Readonly<Record<RequesterStop, string>> = {
+  requester_cancelled: "Bạn đã hủy yêu cầu. Chưa có thao tác nào được thực hiện.",
+  requester_expired: "Đã hết thời gian xác nhận. Chưa có thao tác nào được thực hiện.",
+};
+
+/** Người gửi tự dừng ticket: CHỈ khi `S_REJECTED` không có `close_reason` / mã thoát (người duyệt và luật từ chối luôn có `close_reason`) và
+ *  tin trợ lý CUỐI mang `origin` do backend đặt. Không đoán từ chữ. */
+export function requesterStopOf(
+  view: Pick<TicketView, "final_state" | "close_reason"> & { exit_code?: string | null },
+  messages: readonly Pick<Message, "role" | "origin">[],
+): RequesterStop | undefined {
+  if (view.final_state !== "S_REJECTED" || view.close_reason != null || view.exit_code != null) return undefined;
+  const origin = messages.findLast((m) => m.role === "assistant")?.origin;
+  return origin === "requester_cancelled" || origin === "requester_expired" ? origin : undefined;
+}
 
 /** Kiểm thử 17/11: E0 (B2) — tin của bot đã nói "đã chuyển bộ phận IT kiểm tra… kỹ thuật viên sẽ liên hệ lại" (escalation_templates E0),
  *  câu `FINAL_NOTE.S_BLOCKED` "Vui lòng liên hệ bộ phận IT" mâu thuẫn. Câu trung tính (t19: không chữ nào gợi ý phát hiện tấn công).
@@ -76,11 +98,14 @@ export function handlingText(h: HandlingView): string {
   return msg ? `${base} ${HANDLING_MESSAGE_PREFIX} ${msg}` : base;
 }
 
-/** Câu ở khối kết thúc của ticket lá (ticket cha dùng câu riêng). D-99: ticket đã chuyển IT mà có `handling` → câu theo bước xử lý. */
+/** Câu ở khối kết thúc của ticket lá (ticket cha dùng câu riêng). D-99: ticket đã chuyển IT mà có `handling` → câu theo bước xử lý.
+ *  `stop`: kết quả `requesterStopOf` — người gửi tự dừng thì không nói "không được duyệt". */
 export function finalNoteOf(
   view: Pick<TicketView, "final_state" | "close_reason"> & { exit_code?: string | null; handling?: HandlingView[] | null },
+  stop?: RequesterStop,
 ): string {
   const state = view.final_state ?? "";
+  if (state === "S_REJECTED" && stop) return REQUESTER_STOP_NOTE[stop];
   const e0 = state === "S_BLOCKED" && view.exit_code === "E0";
   const last = state === "S_ESCALATED" || e0 ? view.handling?.at(-1) : undefined; // E0 cũng là một ca của bộ phận IT
   if (last) return handlingText(last);

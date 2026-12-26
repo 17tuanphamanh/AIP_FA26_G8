@@ -149,6 +149,9 @@ class TicketState(TypedDict, total=False):
     intent_filter_fallback: bool
     need_type: Literal["info", "action"] | None
     need_choice: dict[str, Any] | None  # typed NeedChoice, serialized JSON; only B10/clarify_wait write.
+    requester_confirm_required: bool  # snapshot gate for this ticket; cannot turn off while waiting
+    action_consent: dict[str, Any] | None  # typed ActionConsent, separate from IT approval
+    consent_stop: Literal["cancelled", "expired", "invalid"] | None
     answer_ref: str | None  # B10 (3g): ref do `notify_user` trả cho câu trả lời — phase3 3.1
     # hành động + rủi ro + duyệt
     intended_action: Action | None

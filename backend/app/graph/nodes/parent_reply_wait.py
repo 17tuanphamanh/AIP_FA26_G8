@@ -8,13 +8,14 @@ KHÔNG side effect trước `interrupt()`. Sự kiện `reply` (`items`, đã ch
 (`reply_text`) vào `conversation` cha (không với timeout). → `S_CLASSIFYING` → `parent_wait` (`reply_dispatched` | `reply_timeout`).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from langgraph.types import interrupt
 
 from app.domain.children import child_index
 from app.domain.messages import reply_text, user_msg
+from app.domain.requester_choice import choice_label
 from app.domain.states import S_CLASSIFYING
 from app.graph import effects
 from app.graph.context import current_run
@@ -37,6 +38,23 @@ def child_event(needs: str, item: Mapping[str, Any] | None, hit: Mapping[str, st
 
 def _hit(value: object) -> Mapping[str, str] | None:
     return value if isinstance(value, Mapping) else None
+
+
+def shown_item(conversation: Sequence[Mapping[str, Any]], cid: str, item: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Mục để HIỂN THỊ trong tin người dùng của cha: câu trả lời đúng nguyên văn một lựa chọn có mã của câu hỏi B10/B12 gần nhất gửi cho ý
+    này → nhãn ("Hủy thao tác"); mọi câu khác giữ nguyên. Sự kiện giao cho con không đi qua hàm này."""
+    if "answer" not in item:
+        return item
+    for msg in reversed(conversation):
+        if msg.get("role") != "assistant" or msg.get("kind") != "digest":
+            continue
+        asked = [it for it in msg.get("items") or [] if it.get("child_id") == cid and it.get("needs") == "answer"]
+        if asked:  # chỉ xét câu hỏi GẦN NHẤT của ý này
+            last = asked[-1]
+            trusted = last.get("kind") == "question" and last.get("step") in {"B10", "B12"}
+            label = choice_label(str(last.get("text") or ""), str(item["answer"])) if trusted else None
+            return item if label is None else {"answer": label}
+    return item
 
 
 def make(deps: NodeDeps) -> NodeFn:
@@ -65,7 +83,9 @@ def make(deps: NodeDeps) -> NodeFn:
             await effects.once(state, "child_event", _delivered, cid, outcome, step="B5", sub=sub)
         update: dict[str, Any] = {}
         if not timeout:  # MỘT tin người dùng (đã che ở API), ghép theo thứ tự ý — hợp đồng FE (d)
-            update["conversation"] = [user_msg(reply_text([(child_index(cid), items[cid]) for cid in awaiting]))]
+            sent = state.get("conversation") or []
+            shown = [(child_index(cid), shown_item(sent, cid, items[cid])) for cid in awaiting]
+            update["conversation"] = [user_msg(reply_text(shown))]
         return await goto(
             state, S_CLASSIFYING, next_node="parent_wait", step="B5",
             event="reply_timeout" if timeout else "reply_dispatched", audit_detail={"skipped": skipped}, **update,

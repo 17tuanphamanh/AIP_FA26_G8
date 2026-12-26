@@ -129,6 +129,12 @@ _BARE_NAMED = rf"(?i:(?<!\w)(?:của|cho|hộ|giúp|giùm|dùm)\s+(?:{_HONORIFIC
 _DEVICE_BARE = rf"(?i:(?<!\w)máy\s+(?:tính\s+)?(?:của\s+)?(?:{_HONORIFIC}\s+)?)(\w+)"
 _ROLE_BENEFIT = (r"(?<!\w)(?:của|cho|hộ|giúp|giùm|dùm)\s+(?:sếp|trưởng phòng|trưởng nhóm|trưởng bộ phận|quản lý|giám đốc|phó giám đốc"
                  r"|leader|manager)(?!\w)")  # fmt: skip
+# Người khác gọi bằng kính ngữ + nghề, viết thường ("cho chị kế toán", "giúp anh bên nhân sự"). Danh sách nghề ĐÓNG; không có "em" (tự
+# xưng: "cho em bên kế toán"). Bản bỏ dấu không có "ban": "cho ban nhan su" là "ban nhân sự", không phải "bạn nhân sự".
+_STAFF = (r"(?<!\w)(?:của|cho|hộ|giúp|giùm|dùm)\s+(?:{who})\s+(?:(?:bên|phòng)\s+){{0,2}}"
+          r"(?:kế toán|nhân sự|lễ tân|thủ quỹ|thư ký|hành chính|kinh doanh|bán hàng)(?!\w)")  # fmt: skip
+_STAFF_BENEFIT = _STAFF.format(who="anh|chị|cô|chú|bác|bạn")
+_STAFF_BENEFIT_FOLDED = _STAFF.format(who="anh|chị|cô|chú|bác")
 _NOT_NAMES = frozenset({
     # đại từ / kính ngữ viết hoa
     "em", "anh", "chi", "ban", "minh", "toi", "to", "tao", "no", "ho", "sep", "co", "chu", "cau", "ong", "ba", "bac", "chung", "may",
@@ -176,7 +182,8 @@ _DEVICE_PHRASE_RES = tuple(re.compile(p) for p in _DEVICE_PHRASES) + tuple(re.co
 _DEVICE_NAMED_RES = (re.compile(_DEVICE_NAMED), re.compile(fold(_DEVICE_NAMED)))
 _BARE_NAMED_RES = (re.compile(_BARE_NAMED), re.compile(fold(_BARE_NAMED)))
 _DEVICE_BARE_RES = (re.compile(_DEVICE_BARE), re.compile(fold(_DEVICE_BARE)))
-_ROLE_RES = (re.compile(_ROLE_BENEFIT), re.compile(fold(_ROLE_BENEFIT)))
+_ROLE_RES = (re.compile(_ROLE_BENEFIT), re.compile(fold(_ROLE_BENEFIT)),
+             re.compile(_STAFF_BENEFIT), re.compile(fold(_STAFF_BENEFIT_FOLDED)))  # fmt: skip
 
 
 def _looks_like_name(word: str) -> bool:
@@ -250,7 +257,7 @@ def _has_phrase(text: str, *, device: bool = False) -> bool:
         for target in (text, fold(text)):
             if any(m.group(1).isupper() for m in r.finditer(target)):
                 return True
-    if any(r.search(lowered) or r.search(folded) for r in _ROLE_RES):  # V5: "cho sếp", "của trưởng phòng"
+    if any(r.search(lowered) or r.search(folded) for r in _ROLE_RES):  # V5: "cho sếp", "của trưởng phòng", "cho chị kế toán"
         return True
     for r in _BARE_NAMED_RES + (_DEVICE_BARE_RES if device else ()):  # V5: tên trần
         for target in (text, fold(text)):

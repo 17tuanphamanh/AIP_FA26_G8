@@ -22,6 +22,7 @@ from typing import Any, Final, Literal
 
 from langgraph.types import StateSnapshot
 
+from app.domain.requester_choice import read_action_consent, read_need_choice
 from app.domain.states import (
     S_ASSESSING,
     S_CLARIFYING,
@@ -110,6 +111,7 @@ async def _guard(
     missing_is_late: bool,
     late_extra: Mapping[str, Any] | None,
     wait_node: str | None = None,
+    wait_generation: str | None = None,
 ) -> StateSnapshot:
     """Gọi khi ĐANG giữ khoá ticket. Không đúng trạng thái chờ (hoặc không dừng ở ĐÚNG `wait_node` khi có — T20b P11: `/reply` chỉ
     nhận ở `parent_reply_wait`, ticket thường ở `confirm_wait` cũng `S_CONFIRMING`) → `late_event` + `LateEvent`. Trả snapshot."""
@@ -127,6 +129,16 @@ async def _guard(
             event_kind=str(event.get("kind")), source=source, extra=late_extra,
         )  # fmt: skip
         raise LateEvent(ticket_id, expected_status, status)
+    if event.get("kind") == "timeout":
+        receipt = read_action_consent(snap.values.get("action_consent")) or read_need_choice(snap.values.get("need_choice"))
+        stale = wait_generation is not None and snap.values.get("turn_id") != wait_generation
+        early = waiting == "clarify_wait" and receipt is not None and runner.clock.now() < receipt.expires_at
+        if stale or (early and not snap.values.get("parent_ticket_id")):
+            await record_late(
+                runner, ticket_id, expected_status=expected_status, actual_status=status,
+                event_kind="timeout", source=source, extra={"reason": "stale_wait"},
+            )  # fmt: skip
+            raise LateEvent(ticket_id, expected_status, status)
     if event.get("kind") not in spec[2]:
         raise InvalidEvent(f"{waiting} không nhận sự kiện {event.get('kind')!r}")
     return snap
@@ -141,11 +153,12 @@ async def deliver_event(
     source: Source = "user",
     session_id: str | None = None,
     wait_node: str | None = None,
+    wait_generation: str | None = None,
 ) -> RunResult:
     """Giao sự kiện và chờ trọn lượt (worker, test). `wait_node` như `start_event`."""
     async with runner.hold(ticket_id):
         await _guard(runner, ticket_id, expected_status, event, source=source,
-                     missing_is_late=False, late_extra=None, wait_node=wait_node)  # fmt: skip
+                     missing_is_late=False, late_extra=None, wait_node=wait_node, wait_generation=wait_generation)  # fmt: skip
         result = await runner.resume_locked(ticket_id, event, session_id=session_id)
     await runner.after_turn(result)  # SAU khi nhả khoá: con kết thúc → đánh thức cha (2b-Q7)
     return result

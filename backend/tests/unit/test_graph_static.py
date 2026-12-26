@@ -13,8 +13,9 @@ from typing import Any, cast
 
 import app.graph.nodes
 import pytest
+from app.core.hashing import hash_action
 from app.domain import states
-from app.domain.requester_choice import NeedChoice
+from app.domain.requester_choice import ActionConsent, NeedChoice
 from app.domain.states import S_NEW, forbidden_rule, is_allowed
 from app.graph.routing import (
     AUDIT,
@@ -92,6 +93,45 @@ def entry_states() -> dict[str, set[str]]:
     return entries
 
 
+def requester_stop(stop: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(state đang chờ xác nhận, `fields` hợp lệ mà `clarify_wait` ghi) khi người gửi hủy / để hết hạn."""
+    receipt = ActionConsent.open(
+        ticket_id="t1", requester_id="nv001", turn_id="turn", expires_at=datetime.now(UTC) + timedelta(hours=24),
+        action_hash="b" * 64, policy_hash="a" * 64, rule_id="R20", within_business_hours=True, target_is_other=False,
+    )
+    closed = receipt.model_copy(update={"selected": "cancelled"}) if stop == "cancelled" else receipt
+    return ({"action_consent": receipt.model_dump(mode="json")},
+            {"action_consent": closed.model_dump(mode="json"), "consent_stop": stop})  # fmt: skip
+
+
+STOP = {"step": "B11", "event": "requester_confirmation_closed"}
+
+
+@pytest.mark.parametrize("stop", ["cancelled", "expired"])
+def test_requester_stop_needs_the_exact_receipt(stop: str) -> None:
+    before, good = requester_stop(stop)
+    frm, to = states.S_CLARIFYING, states.S_REJECTED
+    states.check_transition(before, frm, to, **STOP, fields=good)
+    other = "expired" if stop == "cancelled" else "cancelled"
+    changed = {**good["action_consent"], "nonce": "0" * 12}
+    confirmed = {**good["action_consent"], "selected": "confirmed"}
+    refused: list[tuple[dict[str, Any], dict[str, Any], dict[str, str]]] = [
+        ({}, good, STOP),  # không có phiếu xác nhận đang mở
+        (before, {}, STOP),
+        (before, {**good, "consent_stop": other}, STOP),
+        (before, {**good, "consent_stop": "invalid"}, STOP),
+        (before, {**good, "consent_stop": None}, STOP),
+        (before, {**good, "action_consent": changed}, STOP),
+        (before, {**good, "action_consent": confirmed}, STOP),
+        ({"action_consent": confirmed}, good, STOP),  # đã xác nhận rồi thì không đóng bằng đường này
+        (before, good, {**STOP, "step": "B12"}),
+        (before, good, {**STOP, "event": "rejected"}),
+    ]
+    for state, fields, where in refused:
+        with pytest.raises(states.IllegalTransition):
+            states.check_transition(state, frm, to, **where, fields=fields)
+
+
 def test_every_node_except_audit_has_gotos() -> None:
     assert set(GOTOS) == set(ALL_ROUTES) - {AUDIT}
 
@@ -127,6 +167,31 @@ def test_every_entry_to_exit_pair_passes_is_allowed() -> None:
                     )
                     with pytest.raises(states.IllegalTransition):
                         states.check_transition(view, frm, to, step=step, event=event)
+                    continue
+                if (frm, to, step, event) == (states.S_ASSESSING, states.S_CLARIFYING, "B12", "requester_confirmation_asked"):
+                    assert node == "b12_assess"
+                    action = {"type": "renew_vpn_cert"}
+                    receipt = ActionConsent.open(
+                        ticket_id="t1", requester_id="nv001", turn_id="turn", expires_at=datetime.now(UTC) + timedelta(hours=24),
+                        action_hash=hash_action(action), policy_hash="a"*64, rule_id="R20",
+                        within_business_hours=True, target_is_other=False,
+                    )
+                    before = {**view, "ticket_id": "t1", "requester_context": {"user_id": "nv001"}, "intended_action": action}
+                    fields = {"action_consent": receipt.model_dump(mode="json"),
+                              "risk": {"decided_by": "rule", "policy_decision": "allow", "route": "AUTO", "matched_rule_id": "R20"}}
+                    states.check_transition(before, frm, to, step=step, event=event, fields=fields)
+                    with pytest.raises(states.IllegalTransition):
+                        states.check_transition(before, frm, to, step=step, event=event)
+                    with pytest.raises(states.IllegalTransition):
+                        states.check_transition(before, frm, to, step=step, event=event,
+                                                fields={**fields, "risk": {"decided_by": "llm", "policy_decision": "allow"}})
+                    continue
+                if (frm, to, step, event) == (states.S_CLARIFYING, states.S_REJECTED, "B11", "requester_confirmation_closed"):
+                    assert node == "clarify_wait"  # chi tiết từng ca: `test_requester_stop_needs_the_exact_receipt`
+                    before, good = requester_stop("cancelled")
+                    states.check_transition({**view, **before}, frm, to, step=step, event=event, fields=good)
+                    with pytest.raises(states.IllegalTransition):
+                        states.check_transition({**view, **before}, frm, to, step=step, event=event)
                     continue
                 assert is_allowed(view, frm, to, rediagnose_on_new_slot=True), (node, frm, to)
                 needs_flag.add((frm, to))

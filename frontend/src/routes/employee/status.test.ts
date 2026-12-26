@@ -10,6 +10,9 @@ import {
   POLL_PROCESSING_MS,
   POLL_WAITING_MS,
   pollDelay,
+  REQUESTER_STOP_LABEL,
+  REQUESTER_STOP_NOTE,
+  requesterStopOf,
   STATUS_LABEL,
   statusLabel,
   UNKNOWN_STATUS_LABEL,
@@ -59,6 +62,29 @@ describe("trạng thái ticket (nhân viên)", () => {
       expect(finalNoteOf({ final_state: "S_REJECTED", close_reason })).toBe(FINAL_NOTE.S_REJECTED);
     }
     expect(finalNoteOf({ final_state: "S_ESCALATED", close_reason: "rejected_by_policy" })).toBe(FINAL_NOTE.S_ESCALATED);
+  });
+
+  it("người gửi tự dừng: chỉ khi S_REJECTED không close_reason / mã thoát và tin trợ lý cuối có origin; không lẫn IT / chính sách", () => {
+    const stopMsg = { role: "assistant", origin: "requester_cancelled" } as const;
+    const user = { role: "user" } as const;
+    const rejected = { final_state: "S_REJECTED", close_reason: null, exit_code: null };
+    expect(requesterStopOf(rejected, [user, stopMsg])).toBe("requester_cancelled");
+    expect(requesterStopOf(rejected, [{ role: "assistant", origin: "requester_expired" }, user])).toBe("requester_expired");
+    expect(requesterStopOf(rejected, [])).toBeUndefined();
+    expect(requesterStopOf(rejected, [stopMsg, { role: "assistant" }])).toBeUndefined();
+    expect(requesterStopOf(rejected, [{ role: "assistant", origin: "action_consent" }])).toBeUndefined();
+    for (const close_reason of ["rejected_by_policy", "rejected_by_approver"]) {
+      expect(requesterStopOf({ ...rejected, close_reason }, [stopMsg])).toBeUndefined();
+    }
+    expect(requesterStopOf({ ...rejected, final_state: "S_ESCALATED" }, [stopMsg])).toBeUndefined();
+    expect(requesterStopOf({ ...rejected, exit_code: "E5" }, [stopMsg])).toBeUndefined();
+
+    for (const stop of ["requester_cancelled", "requester_expired"] as const) {
+      expect(finalNoteOf(rejected, stop)).toBe(REQUESTER_STOP_NOTE[stop]);
+      expect(REQUESTER_STOP_NOTE[stop]).toContain("Chưa có thao tác nào được thực hiện.");
+      expect(`${REQUESTER_STOP_LABEL[stop]} ${REQUESTER_STOP_NOTE[stop]}`).not.toMatch(/từ chối|không được duyệt|chính sách|kỹ thuật viên|S_|_/);
+    }
+    expect(finalNoteOf({ final_state: "S_RESOLVED", close_reason: null }, "requester_cancelled")).toBe(FINAL_NOTE.S_RESOLVED);
   });
 
   it("t20: nhịp polling — 2 s đang xử lý, 10 s khi waiting_for ≠ null, dừng khi có final_state", () => {

@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 from app.domain.action import SOFTWARE_NAME, Action, FactValue
 from app.domain.children import ChildView, summary_text
+from app.domain.requester_choice import CONSENT_CANCELLED_TEXT, CONSENT_EXPIRED_TEXT
 from app.domain.ticket_state import EXEC_OUTPUT_PATTERNS, ChunkRef, Msg
 
 # Q3 (ĐP 09/11): + `approval_pending` (B15 — tin chờ duyệt, needs `none`; FE hiện như tin thường, không nút). Không phải `NOTICE_KINDS`:
@@ -379,13 +380,13 @@ SYMPTOM_LAST_FAIL: Final = "Lần kết nối gần nhất không thành công."
 
 
 def symptom_intro(device_id: str | None, facts: Mapping[str, FactValue]) -> str:
-    """"Mình đã kiểm tra máy {id}: máy đã đăng ký, chứng chỉ VPN còn hạn {n} ngày, nên lỗi không nằm ở chứng chỉ." — mã sai mẫu/
-    không có → "máy của bạn"; `cert_days_to_expiry` không phải số nguyên dương → bỏ vế "{n} ngày"; `last_connection_ok is False`
+    """"Mình đã kiểm tra máy {id}: máy đã đăng ký, chứng chỉ VPN còn hạn {n} ngày." — chỉ nêu điều đã đọc được: còn hạn KHÔNG chứng minh
+    lỗi không liên quan tới chứng chỉ (sai tên, chuỗi tin cậy, kho chứng chỉ…), nên không kết luận nguyên nhân. Mã sai mẫu/không có → "máy của bạn"; `cert_days_to_expiry` không phải số nguyên dương → bỏ vế "{n} ngày"; `last_connection_ok is False`
     → thêm `SYMPTOM_LAST_FAIL`."""
     device = f"máy {device_id}" if isinstance(device_id, str) and DEVICE_ID.fullmatch(device_id) else "máy của bạn"
     days = facts.get("cert_days_to_expiry")
     left = f"còn hạn {days} ngày" if type(days) is int and days > 0 else "còn hạn"
-    text = f"Mình đã kiểm tra {device}: máy đã đăng ký, chứng chỉ VPN {left}, nên lỗi không nằm ở chứng chỉ."
+    text = f"Mình đã kiểm tra {device}: máy đã đăng ký, chứng chỉ VPN {left}."
     return f"{text} {SYMPTOM_LAST_FAIL}" if facts.get("last_connection_ok") is False else text
 
 
@@ -529,12 +530,24 @@ def child_title(seed: Mapping[str, Any]) -> str:
     return label[:1].upper() + label[1:]
 
 
+# Notice của con không có cột `origin`: hai tin dừng do người gửi là HẰNG do code ghi ở B12 → so nguyên văn để phân biệt với luật cấm.
+_REQUESTER_STOP_ORIGIN: Final[Mapping[str, str]] = {
+    CONSENT_CANCELLED_TEXT: "requester_cancelled", CONSENT_EXPIRED_TEXT: "requester_expired",
+}
+
+
+def _stop_origin(kind: str, step: str, body: str) -> dict[str, str]:
+    origin = _REQUESTER_STOP_ORIGIN.get(body) if (kind, step) == ("rejection", "B12") else None
+    return {} if origin is None else {"origin": origin}
+
+
 def compose_digest(view: Sequence[ChildView], seeds: Mapping[str, Mapping[str, Any]], *, round_no: int) -> Digest:
     """Tin tổng hợp vòng `round_no` (P9, 5.2.6): `{role:"assistant", kind:"digest", round, text, items:[{child_id, index, title,
     kind, text, needs, step}]}` — `step` = `source_step` của notice (Q6 c2: FE gắn nhãn "Chờ IT duyệt" cho khối `result` của B15 — tin
     "chờ duyệt" — mà không đổi `kind`, không migration). Mỗi notice chưa gửi một item, theo `index` rồi thứ tự tạo; con không có notice mới → không lặp lại.
     `text` = các khối "Ý {index} – {title}: {body}" nối xuống dòng, + câu tổng kết (bảng 5.2.5) khi MỌI con đã kết thúc (vòng cuối không
-    còn notice nào → chỉ câu tổng kết). Không chữ nào ngoài `body` notice + mẫu + số."""
+    còn notice nào → chỉ câu tổng kết). Không chữ nào ngoài `body` notice + mẫu + số. Khối dừng do NGƯỜI GỬI (hủy / hết hạn xác nhận) có
+    thêm `origin` = `requester_cancelled` | `requester_expired`; khối khác không có khoá này."""
     items: list[dict[str, Any]] = []
     ids: list[int] = []
     for child in sorted(view, key=lambda c: c.index):
@@ -543,6 +556,7 @@ def compose_digest(view: Sequence[ChildView], seeds: Mapping[str, Mapping[str, A
             items.append({
                 "child_id": child.child_id, "index": child.index, "title": title,
                 "kind": "result" if n.kind == "answer" else n.kind, "text": n.body, "needs": n.needs, "step": n.source_step,
+                **_stop_origin(n.kind, n.source_step, n.body),
             })  # fmt: skip
             ids.append(n.notice_id)
     lines = [f"Ý {it['index']} – {it['title']}: {it['text']}" for it in items]

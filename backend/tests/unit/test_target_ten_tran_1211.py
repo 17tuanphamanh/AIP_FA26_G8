@@ -23,6 +23,10 @@ ACCOUNT_FLAG = [
     "dat lai mat khau AD cho Binh",
     "reset mk cua Lan giup em",
     "đặt lại mật khẩu cho giám đốc",
+    "đặt lại mật khẩu AD cho chị kế toán",
+    "mở khoá email giúp anh bên phòng nhân sự",
+    "đặt lại mật khẩu AD cho bạn lễ tân",
+    "dat lai mat khau AD cho chi ke toan",
 ]
 DEVICE_FLAG = [
     "Cài Zoom lên máy của Bình",
@@ -32,6 +36,7 @@ DEVICE_FLAG = [
     "gia hạn VPN giúp Bình với",
     "cai zoom len may Binh",
     "cài Teams cho sếp",
+    "cài Zoom cho chị kế toán",
 ]
 PASS = [
     "Đặt lại mật khẩu AD cho mình",
@@ -51,6 +56,10 @@ PASS = [
     "đặt lại mật khẩu giúp Em với",
     "sếp đã nhắc em đổi mật khẩu định kỳ",
     "Cài Zoom cho Mac của em",
+    "đặt lại mật khẩu AD cho em bên kế toán với",  # tự xưng
+    "em là kế toán, đặt lại mật khẩu AD giúp em",
+    "đặt lại mật khẩu phần mềm kế toán cho mình",
+    "xem quyen cua ban nhan su",  # "ban nhân sự", không phải "bạn nhân sự"
 ]
 
 

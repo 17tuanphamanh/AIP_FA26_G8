@@ -10,7 +10,7 @@ import { Sidebar } from "../../components/Sidebar.tsx";
 import { ChatHome } from "./ChatHome.tsx";
 import { ChatRoute, FOLLOW_UP_LABEL } from "./ChatPage.tsx";
 import { DEFAULT_TITLE, REDACTED_NOTE, sessionTickets } from "./sessionTickets.ts";
-import { L2_CLOSED_NOTE, finalNoteOf } from "./status.ts";
+import { FINAL_NOTE, L2_CLOSED_NOTE, POLICY_REJECTED_NOTE, REQUESTER_STOP_LABEL, REQUESTER_STOP_NOTE, finalNoteOf } from "./status.ts";
 import { SUGGESTIONS } from "./suggestions.ts";
 
 afterEach(() => {
@@ -397,6 +397,29 @@ describe("t123: final_state '__proto__' / 'constructor' / 'toString' → câu k�
       expect((await screen.findByTestId("final-note")).firstElementChild?.textContent).toBe(
         "Yêu cầu đã hoàn tất. Cần thêm gì, bạn tạo yêu cầu mới nhé.",
       );
+    } finally {
+      page.done();
+    }
+  });
+});
+
+describe("S_REJECTED: người gửi hủy / hết hạn, IT từ chối, chính sách cấm → nhãn và câu kết thúc khác nhau", () => {
+  const rejection = (origin?: string) => ({ role: "assistant", kind: "rejection", text: "Tin kết thúc.", ...(origin ? { origin } : {}) });
+
+  it.each([
+    ["hủy", null, "requester_cancelled", REQUESTER_STOP_LABEL.requester_cancelled, REQUESTER_STOP_NOTE.requester_cancelled],
+    ["hết hạn", null, "requester_expired", REQUESTER_STOP_LABEL.requester_expired, REQUESTER_STOP_NOTE.requester_expired],
+    ["IT từ chối", "rejected_by_approver", undefined, "Bị từ chối", FINAL_NOTE.S_REJECTED],
+    ["chính sách", "rejected_by_policy", undefined, "Bị từ chối", POLICY_REJECTED_NOTE],
+    ["origin lạ", null, "requester_unknown", "Bị từ chối", FINAL_NOTE.S_REJECTED],
+  ])("%s", async (_name, close_reason, origin, label, note) => {
+    const page = mountTicket(() =>
+      json(200, view({ status: "S_REJECTED", waiting_for: null, final_state: "S_REJECTED", close_reason, conversation: [rejection(origin)] })),
+    );
+    try {
+      expect((await screen.findByTestId("final-note")).firstElementChild?.textContent).toBe(note);
+      expect(document.querySelector('header [role="status"]')?.textContent).toBe(label);
+      expect(page.reactChildErrors()).toHaveLength(0);
     } finally {
       page.done();
     }

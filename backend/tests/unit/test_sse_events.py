@@ -7,11 +7,13 @@ import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from app.api import events
 from app.api.events import FeedRow, chunk_text, message_kind, parse_last_event_id
+from app.core.clock import FakeClock
 from app.settings import Settings
 from tests.fakes.desk import SECRET, DeskEnv, desk_env
 from tests.fakes.graph import GraphHarness
@@ -481,6 +483,93 @@ def _all_text() -> list[str]:
     for entry in events.TABLE.values():
         out += [s.label for s in entry.statuses] + ([entry.thought] if entry.thought else [])
     return out
+
+
+# ---- Câu xác nhận của người gửi (B10/B12) và tin dừng do người gửi không làm lệch thứ tự tin ------------------------------------
+
+
+def _assistant(kind: str, text: str, origin: str | None = None) -> dict[str, Any]:
+    return {"role": "assistant", "kind": kind, "text": text, "ref": "m", "needs": "none", **({"origin": origin} if origin else {})}
+
+
+def _feed_row(step: str, event: str, ordinal: int, total: int) -> FeedRow:
+    return FeedRow(log_id=9, ticket_id="t", step=step, event=event, to_status=None, created_at=_epoch(), ordinal=ordinal, total=total)
+
+
+def test_requester_messages_do_not_shift_the_ordinal() -> None:
+    convo = [
+        _assistant("question", "Hướng dẫn hay thực hiện?", "need_choice"),
+        _assistant("question", "Câu B11 thứ nhất"),
+        _assistant("question", "Bản xem trước", "action_consent"),
+        _assistant("question", "Câu B11 thứ hai"),
+        _assistant("rejection", "Bạn đã hủy yêu cầu.", "requester_cancelled"),
+        _assistant("rejection", "IT chưa duyệt."),
+    ]
+    picked = [events.pick_message(convo, _feed_row(*r)) for r in (
+        ("B11", "asked", 1, 2), ("B11", "asked", 2, 2), ("B11", "asked", 3, 3), ("B16", "rejected", 1, 1))]  # fmt: skip
+    assert [m and m["text"] for m in picked] == ["Câu B11 thứ nhất", "Câu B11 thứ hai", None, "IT chưa duyệt."]
+
+
+@pytest.mark.parametrize("event", ["need_choice_asked", "requester_confirmation_asked", "requester_confirmation_closed"])
+def test_requester_rows_carry_no_streamed_message(event: str) -> None:
+    assert all(message_kind(step, event, None) is None for step in ("B10", "B11", "B12"))
+
+
+async def _ask_after_preview(env: DeskEnv, an: Mapping[str, str]) -> str:
+    """Ticket đã có câu xem trước (chưa có câu B11) + một dòng audit B11 `asked` mà tin chưa kịp lưu."""
+    ticket = await env.create(dict(an))
+    await env.drain()
+    preview = _assistant("question", f"Bản xem trước {CANARY}", "action_consent")
+    await env.h.runner.graph.aupdate_state(env.h.runner.config(ticket), {"conversation": [preview]})
+    env.h.audit.rows.append({
+        "ticket_id": ticket, "created_at": env.h.audit.rows[0]["created_at"], "from_status": "S_RETRIEVING",
+        "step": "B11", "event": "asked", "to_status": "S_CLARIFYING", "detail": {},
+    })  # fmt: skip
+    return ticket
+
+
+@pytest.mark.asyncio
+async def test_preview_present_at_connect_does_not_swallow_the_live_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    question = "Bạn cần gia hạn thêm bao nhiêu ngày nữa?"
+    async with sse_env(monkeypatch) as env:
+        an = await env.token("an.nv")
+        ticket = await _ask_after_preview(env, an)
+
+        async def late_save() -> None:
+            await asyncio.sleep(0.3)
+            await save_message(env, ticket, "question", question)
+
+        saver = asyncio.create_task(late_save())
+        _, frames = await get_stream(env, ticket, an)  # kết nối mới
+        await saver
+        tokens = [f for f in frames if f.event == "token"]
+        assert "".join(f.data["data"]["text"] for f in tokens) == question
+        assert {f.data["data"]["message_id"] for f in tokens} == {"question:1"}
+        assert CANARY not in json.dumps([f.data for f in frames])
+
+
+@pytest.mark.asyncio
+async def test_reload_after_preview_and_question_streams_nothing_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with sse_env(monkeypatch) as env:
+        an = await env.token("an.nv")
+        ticket = await _ask_after_preview(env, an)
+        await save_message(env, ticket, "question", "Bạn cần gia hạn thêm bao nhiêu ngày nữa?")
+        _, frames = await get_stream(env, ticket, an)
+        assert not [f for f in frames if f.event in ("token", "message_end")]
+        assert CANARY not in json.dumps([f.data for f in frames])
+
+
+@pytest.mark.parametrize(("final", "stop", "label"), [
+    ("S_REJECTED", "cancelled", "Bạn đã hủy yêu cầu"),
+    ("S_REJECTED", "expired", "Đã hết thời gian xác nhận"),
+    ("S_REJECTED", None, "Yêu cầu không được duyệt"),
+    ("S_ESCALATED", "invalid", "Đã chuyển kỹ thuật viên hỗ trợ"),
+    ("S_RESOLVED", "cancelled", "Hoàn tất"),
+])  # fmt: skip
+def test_done_label_separates_requester_stop_from_denial(final: str, stop: str | None, label: str) -> None:
+    desk: Any = SimpleNamespace(clock=FakeClock())
+    [frame] = parse(events._terminal(desk, final, None, True, stop).decode())[0]
+    assert (frame.event, frame.data["label"]) == ("done", label)
 
 
 # ---- Q1 (D-75): câu hỏi phân loại của B3 không làm lệch câu hỏi B11 ------------------------------------------------------------

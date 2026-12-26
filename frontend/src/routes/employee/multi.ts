@@ -4,17 +4,26 @@
 // Nhân viên KHÔNG thấy mã `S_*`; ý bị chặn chỉ có câu trung tính [Chốt 7.1].
 import { ApiError, errorMessage } from "../../api/errors.ts";
 import { NOTE_MAX, TEXT_MAX } from "../../api/tickets.ts";
-import type { ChildOutcome, ChildProgress, ChildProgressState, DigestItem, ParentReplyIn, ParentReplyItem, TicketView } from "../../api/types.ts";
+import type {
+  ChildOutcome,
+  ChildProgress,
+  ChildProgressState,
+  DigestItem,
+  ParentReplyIn,
+  ParentReplyItem,
+  RequesterStop,
+  TicketView,
+} from "../../api/types.ts";
 import type { Message } from "../../components/messages.ts";
 import { ownEntry } from "../../lib/lookup.ts";
 import { hasVisibleText } from "../../lib/visibleText.ts";
-import { statusLabel, type Tone } from "./status.ts";
+import { REQUESTER_STOP_LABEL, statusLabel, type Tone } from "./status.ts";
 
 // ---------------------------------------------------------------- dải tiến độ (P1 §8.3 — không phải tin nhắn)
 
 /** Một ý trên dải tiến độ (đã kiểm dạng ở api/tickets.ts). `progress`/`outcome` giữ nguyên chuỗi server gửi — nhãn tự xử lý
- *  giá trị lạ. */
-export type ProgressView = ChildProgress;
+ *  giá trị lạ. `stop`: ý đã đóng do CHÍNH người gửi dừng — lấy từ khối tin tổng hợp của ý đó (`children_progress` chỉ có `rejected`). */
+export type ProgressView = ChildProgress & { stop?: RequesterStop };
 
 /** `closed` không có ở đây — đọc theo `outcome`. */
 export const PROGRESS_LABEL: Readonly<Record<Exclude<ChildProgressState, "closed">, string>> = {
@@ -38,7 +47,8 @@ export const UNKNOWN_OUTCOME_LABEL = "Đã kết thúc";
 const has = <T extends string>(table: Readonly<Record<T, string>>, key: string | null): key is T =>
   key !== null && Object.prototype.hasOwnProperty.call(table, key);
 
-export function progressLabel(p: Pick<ProgressView, "progress" | "outcome">): string {
+export function progressLabel(p: Pick<ProgressView, "progress" | "outcome" | "stop">): string {
+  if (p.progress === "closed" && p.outcome === "rejected" && p.stop) return REQUESTER_STOP_LABEL[p.stop];
   if (p.progress === "closed") return has(OUTCOME_LABEL, p.outcome) ? OUTCOME_LABEL[p.outcome] : UNKNOWN_OUTCOME_LABEL;
   return has(PROGRESS_LABEL, p.progress) ? PROGRESS_LABEL[p.progress] : UNKNOWN_PROGRESS_LABEL;
 }
@@ -51,9 +61,17 @@ export function progressTone(p: Pick<ProgressView, "progress" | "outcome">): Ton
   return "processing";
 }
 
-/** Dải tiến độ từ `children_progress` ĐÃ kiểm dạng: thiếu / rỗng → null (ticket thường); sắp theo index. */
-export function progressItems(list: readonly ChildProgress[] | null | undefined): ProgressView[] | null {
-  return list && list.length > 0 ? [...list].sort((a, b) => a.index - b.index) : null;
+/** Dải tiến độ từ `children_progress` ĐÃ kiểm dạng: thiếu / rỗng → null (ticket thường); sắp theo index. `messages`: tin của ticket cha —
+ *  chỉ để biết ý nào do người gửi tự dừng. */
+export function progressItems(list: readonly ChildProgress[] | null | undefined, messages: readonly Message[] = []): ProgressView[] | null {
+  if (!list || list.length === 0) return null;
+  const stops = new Map(messages.flatMap((m) => m.digest?.items ?? []).flatMap((i) => (i.origin ? [[i.child_id, i.origin] as const] : [])));
+  return list
+    .map((p): ProgressView => {
+      const stop = stops.get(p.child_id);
+      return stop ? { ...p, stop } : p;
+    })
+    .sort((a, b) => a.index - b.index);
 }
 
 /** Tên ý: `title` server (có thể "" — `child_title` không có seed) → "Ý n" thay vì "Ý n – ". */
@@ -71,6 +89,7 @@ export const PARENT_FINAL_NOTE = "Các ý đã có kết quả — xem từng ý
 
 export function parentStatusLabel(view: Pick<TicketView, "final_state" | "waiting_for">, progress: readonly ProgressView[]): string {
   if (view.final_state) {
+    if (view.final_state === "S_REJECTED" && progress.some((p) => p.stop)) return PARENT_DONE; // có ý do người gửi dừng → không nói "Bị từ chối"
     const allResolved = progress.every((p) => p.progress === "closed" && p.outcome === "resolved");
     return view.final_state === "S_RESOLVED" && !allResolved ? PARENT_DONE : statusLabel(view.final_state);
   }
@@ -99,12 +118,19 @@ const ITEM_LABEL: Readonly<Record<DigestItem["kind"], string>> = {
 /** Bước của notice "chờ duyệt" (B15 — Q3 M4). Notice này mang kind `result` (đổi kind cần migration — sau demo). */
 export const PENDING_APPROVAL_STEP = "B15";
 
+/** Bước đánh giá chính sách: khối `rejection` của bước này KHÔNG do người duyệt nào từ chối (luật cấm, hoặc người gửi tự dừng). */
+export const POLICY_STEP = "B12";
+export const POLICY_REJECTED_LABEL = "Không được phép theo chính sách";
+
 /** Nhãn góc phải của khối (Bản 4) theo `kind`; kind lạ → "Đã xử lý". Q6 c2 (D-77): khối `result` có `step` B15 là tin "chờ duyệt"
- *  → "Chờ IT duyệt" (cùng chữ dải tiến độ); khối không có `step` (tin cũ) → theo `kind` như trước. */
-export const itemLabel = (item: Pick<DigestItem, "kind" | "step">): string =>
-  item.kind === "result" && item.step === PENDING_APPROVAL_STEP
-    ? PROGRESS_LABEL.pending_approval
-    : ownEntry(ITEM_LABEL, item.kind, ITEM_LABEL.result);
+ *  → "Chờ IT duyệt" (cùng chữ dải tiến độ); khối không có `step` (tin cũ) → theo `kind` như trước. Khối `rejection`: người gửi tự dừng
+ *  (`origin`) → nhãn riêng; luật cấm ở B12 → nhãn chính sách; còn lại là người duyệt → "IT chưa duyệt". */
+export function itemLabel(item: Pick<DigestItem, "kind" | "step" | "origin">): string {
+  if (item.kind === "result" && item.step === PENDING_APPROVAL_STEP) return PROGRESS_LABEL.pending_approval;
+  if (item.kind === "rejection" && item.origin) return REQUESTER_STOP_LABEL[item.origin];
+  if (item.kind === "rejection" && item.step === POLICY_STEP) return POLICY_REJECTED_LABEL;
+  return ownEntry(ITEM_LABEL, item.kind, ITEM_LABEL.result);
+}
 
 // ---------------------------------------------------------------- form trả lời
 

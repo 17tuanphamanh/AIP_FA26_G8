@@ -34,7 +34,7 @@ SCOPE_LABELS = ("VPN", "tài khoản và mật khẩu", "cài phần mềm", "qu
 
 # Test vàng câu chữ (phần sau câu phạm vi). E1 / E3 / E4 = SCOPE + đuôi.
 E1_TAIL = "Yêu cầu này mình đã chuyển kỹ thuật viên hỗ trợ bạn."
-E3_TAIL = "Mình chưa có thông tin về việc này nên đã chuyển cho kỹ thuật viên."  # giữ ý "chưa có thông tin về việc này" (TC16)
+E3_TAIL = "Mình chưa tìm được hướng dẫn đủ căn cứ cho việc này nên đã chuyển cho kỹ thuật viên."  # không khẳng định kho thiếu bài (TC16)
 E4_MESSAGE = (
     "Mình chưa có đủ thông tin để làm tiếp yêu cầu này, nên đã chuyển kỹ thuật viên hỗ trợ bạn trực tiếp. Kỹ thuật viên có thể "
     "liên hệ bạn để hỏi thêm."
@@ -110,8 +110,15 @@ def test_e4_says_missing_information_not_scope() -> None:
     assert all(not _says_scope(t) for t in template.user_message_repeat)
 
 
-def test_e3_keeps_the_no_information_idea() -> None:
-    assert "chưa có thông tin về việc này" in TEMPLATES.of("E3").user_message
+def test_e3_says_not_found_without_claiming_the_kb_lacks_it() -> None:
+    """E3 = không TÌM ĐƯỢC căn cứ; mọi biến thể đều không nói kho tài liệu thiếu bài, và khác câu "sự cố" của E2."""
+    e3 = TEMPLATES.of("E3")
+    texts = [e3.user_message, e3.user_message_it_help or "", *e3.user_message_repeat]
+    for text in texts:
+        assert "chưa tìm được hướng dẫn" in text and "kỹ thuật viên" in text
+        assert not any(claim in text for claim in ("chưa có thông tin", "chưa có nội dung", "chưa có tài liệu", "không có tài liệu"))
+        assert "sự cố nên" not in text
+    assert "gặp sự cố" in TEMPLATES.of("E2").user_message
 
 
 # ---- E0 và mọi mã không thuộc diện đổi: không nêu phạm vi ------------------------------------------------------------

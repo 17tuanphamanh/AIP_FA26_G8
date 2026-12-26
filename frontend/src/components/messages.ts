@@ -2,11 +2,24 @@
 // vỡ màn; `kind` lạ giữ nguyên để hiện như tin thường (12b Q-fe-2). `kind:"digest"` (tin tổng hợp nhiều ý, D-31 — T20b
 // 5df24c7): hình dạng ĐÃ kiểm chặt ở api/tickets.ts `parseTicketView` (sai → cả ticket lỗi 502, không tới đây); ở đây chỉ
 // chuẩn hoá giá trị lạ. `items: []` (vòng cuối chỉ có câu tổng kết) → hiện `text` như tin thường.
-import type { DigestItem, DigestItemKind, DigestNeeds, Source } from "../api/types.ts";
+import type { DigestItem, DigestItemKind, DigestNeeds, RequesterStop, Source } from "../api/types.ts";
 
 /** `summary`: câu tổng kết (bảng 5.2.5) ở dòng cuối `text` của vòng cuối còn khối — chỉ khi tách được chính xác. */
 export type Digest = { round: number; items: DigestItem[]; summary?: string };
-export type Message = { role: "user" | "assistant"; kind: string; text: string; sources: Source[]; digest?: Digest };
+export type ChoiceOrigin = "need_choice" | "action_consent";
+export type RequesterChoice = {
+  lead: string;
+  choices: readonly { label: string; value: string }[];
+};
+/** `origin`: chỉ giá trị do code backend đặt và đúng `kind` của nó — câu xác nhận (`question`) hoặc tin người gửi tự dừng (`rejection`). */
+export type Message = {
+  role: "user" | "assistant";
+  kind: string;
+  text: string;
+  sources: Source[];
+  digest?: Digest;
+  origin?: ChoiceOrigin | RequesterStop;
+};
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -67,6 +80,30 @@ export function splitRejectionNote(text: string): { head: string; note: string }
 const ITEM_KINDS: ReadonlySet<string> = new Set<DigestItemKind>(["result", "question", "rejection", "escalation"]);
 const NEEDS: ReadonlySet<string> = new Set<DigestNeeds>(["confirm", "answer", "none"]);
 const isIndex = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1;
+const isRequesterStop = (v: unknown): v is RequesterStop => v === "requester_cancelled" || v === "requester_expired";
+const isChoiceOrigin = (v: unknown): v is ChoiceOrigin => v === "need_choice" || v === "action_consent";
+
+/** Explicit local-demo choices. Server validates owner, exact receipt and nonce; UI never authorizes a write.
+ *  Only a question origin can carry choices; a requester stop (cancelled / expired) never does. */
+export function parseRequesterChoice(text: string, origin: Message["origin"]): RequesterChoice | null {
+  if (!isChoiceOrigin(origin)) return null;
+  const split = text.lastIndexOf("\nLựa chọn: ");
+  if (split < 0) return null;
+  const lead = text.slice(0, split);
+  const suffix = text.slice(split + "\nLựa chọn: ".length);
+  const match = origin === "need_choice"
+    ? /^HƯỚNG DẪN ([0-9a-f]{12}) \| THỰC HIỆN \1$/.exec(suffix)
+    : /^XÁC NHẬN ([0-9a-f]{12}) \| HỦY \1$/.exec(suffix);
+  if (!match) return null;
+  const token = match[1];
+  if (origin === "need_choice" && lead === "Bạn muốn được hướng dẫn hay thực hiện?") {
+    return { lead, choices: [{ label: "Hướng dẫn", value: `HƯỚNG DẪN ${token}` }, { label: "Thực hiện", value: `THỰC HIỆN ${token}` }] };
+  }
+  if (origin === "action_consent" && lead.startsWith("Xác nhận trước khi thực hiện\n")) {
+    return { lead, choices: [{ label: "Xác nhận thực hiện", value: `XÁC NHẬN ${token}` }, { label: "Hủy thao tác", value: `HỦY ${token}` }] };
+  }
+  return null;
+}
 
 /** Một khối của tin tổng hợp. Thiếu `child_id`/`index`/`title`/`text` → bỏ khối (lớp phòng thủ — thân đi qua
  *  `parseTicketView` thì không xảy ra). `kind` lạ → như kết quả; `needs` lạ → `none` (không mở ô nhập cho thứ không hiểu). */
@@ -79,7 +116,10 @@ function toDigestItem(raw: unknown): DigestItem | null {
   const kind = ITEM_KINDS.has(String(raw.kind)) ? (raw.kind as DigestItemKind) : "result";
   const needs = NEEDS.has(String(raw.needs)) ? (raw.needs as DigestNeeds) : "none";
   // `step` (Q6 c2): chỉ nhận chuỗi; thiếu / sai kiểu → bỏ khoá (khối cũ hiện như trước).
-  return typeof raw.step === "string" ? { child_id, index, title, kind, text, needs, step: raw.step } : { child_id, index, title, kind, text, needs };
+  const item: DigestItem = { child_id, index, title, kind, text, needs };
+  if (typeof raw.step === "string") item.step = raw.step;
+  if (raw.kind === "rejection" && raw.step === "B12" && isRequesterStop(raw.origin)) item.origin = raw.origin;
+  return item;
 }
 
 /** Dòng của một khối trong `text` của tin — đúng mẫu `compose_digest` (backend/app/domain/messages.py). */
@@ -105,6 +145,12 @@ function toDigest(raw: Record<string, unknown>): Digest | null {
   return summary === undefined ? { round: raw.round, items: sorted } : { round: raw.round, items: sorted, summary };
 }
 
+function toOrigin(role: Message["role"], kind: string, origin: unknown): Message["origin"] {
+  if (role !== "assistant") return undefined;
+  if (kind === "question" && isChoiceOrigin(origin)) return origin;
+  return kind === "rejection" && isRequesterStop(origin) ? origin : undefined;
+}
+
 export function normalizeMessage(raw: unknown): Message | null {
   if (!isRecord(raw)) return null;
   const role = raw.role === "user" ? "user" : "assistant";
@@ -116,7 +162,8 @@ export function normalizeMessage(raw: unknown): Message | null {
   const sources = kind === "answer" ? toSources(raw.sources) : [];
   const text = kind === "answer" ? stripSourcesBlock(toText(raw.text), sources) : toText(raw.text);
   if (!text.trim() && sources.length === 0) return null;
-  return { role, kind, text, sources };
+  const origin = toOrigin(role, kind, raw.origin);
+  return origin ? { role, kind, text, sources, origin } : { role, kind, text, sources };
 }
 
 export function normalizeConversation(raw: unknown): Message[] {

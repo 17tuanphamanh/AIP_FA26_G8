@@ -398,7 +398,18 @@ export type ChildProgress = {
 export type DigestItemKind = "result" | "question" | "rejection" | "escalation";
 export type DigestNeeds = "confirm" | "answer" | "none";
 // `step` (Q6 c2, D-77): bước của notice con (`source_step`, vd "B15" = tin "chờ duyệt"); tin cũ không có → undefined.
-export type DigestItem = { child_id: string; index: number; title: string; kind: DigestItemKind; text: string; needs: DigestNeeds; step?: string };
+// `origin`: chỉ ở khối `rejection` của bước B12 mà CHÍNH người gửi đã dừng (backend `compose_digest`) — không phải IT hay luật từ chối.
+export type RequesterStop = "requester_cancelled" | "requester_expired";
+export type DigestItem = {
+  child_id: string;
+  index: number;
+  title: string;
+  kind: DigestItemKind;
+  text: string;
+  needs: DigestNeeds;
+  step?: string;
+  origin?: RequesterStop;
+};
 export type DigestConversationItem = { role: "assistant"; kind: "digest"; round: number; text: string; items: DigestItem[] };
 
 // `ReplyIn` (extra="forbid" mọi tầng, `items` ≥ 1): khoá = child_id "<cha>-<số>" (khác dạng → 422 `["body.items"]`, vị trí

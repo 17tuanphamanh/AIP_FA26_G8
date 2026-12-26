@@ -63,6 +63,7 @@ def routes_for(*, risk_review: bool = False) -> Mapping[str, frozenset[str]]:
         **ROUTES,
         "b10_route": ROUTES["b10_route"] | {"clarify_wait"},
         "clarify_wait": ROUTES["clarify_wait"] | {"b10_route"},
+        "b12_assess": ROUTES["b12_assess"] | {"clarify_wait"},
     }
     if not risk_review:
         return routes

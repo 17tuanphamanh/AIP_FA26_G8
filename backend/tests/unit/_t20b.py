@@ -23,7 +23,7 @@ from app.rag.models import RetrievalResult
 from tests.fakes.graph import GraphHarness
 from tests.fakes.llm import Gateway, make_gateway
 from tests.fakes.rag import FakeRag
-from tests.unit._t20a import Env
+from tests.unit._t20a import Env, rc
 
 FOUR =frozenset({"vpn", "account", "software", "access"})
 NOT_ATTACK = {"is_attack": False, "category": "none", "reason": "yêu cầu hỗ trợ bình thường"}
@@ -107,11 +107,16 @@ class Flow:
     def child(self, i: int) -> str:
         return f"{PARENT}-{i}"
 
-    async def submit(self, text: str) -> RunResult:
-        """Như API: dòng `tickets` của cha (người gửi nv001 — chủ ticket khi gọi qua HTTP) có trước, rồi submit graph."""
-        self.h.tickets.register(PARENT, self.h.clock.now(), requester_id="nv001", session_id=SESSION_NV001,
-                                redacted_request=text, requester_dept="finance")  # fmt: skip
-        return await self.h.submit_as(PARENT, SESSION_NV001, text=text)
+    async def submit(self, text: str, user: str = "nv001") -> RunResult:
+        """Như API: dòng `tickets` của cha (người gửi mặc định nv001 — chủ ticket khi gọi qua HTTP) có trước, rồi submit graph.
+        `user` khác: thêm phiên của chính người đó; hồ sơ B1 vẫn đọc từ AD seed."""
+        session, dept = SESSION_NV001, "finance"
+        if user != "nv001":
+            session, dept = f"s-{user}", rc(user).department
+            self.h.identity.add_session(session, user, expires_at=self.h.clock.now() + timedelta(days=365))
+        self.h.tickets.register(PARENT, self.h.clock.now(), requester_id=user, session_id=session,
+                                redacted_request=text, requester_dept=dept)  # fmt: skip
+        return await self.h.submit_as(PARENT, session, text=text)
 
     async def values(self, ticket_id: str) -> dict[str, Any]:
         return dict((await self.h.runner.snapshot(ticket_id)).values)

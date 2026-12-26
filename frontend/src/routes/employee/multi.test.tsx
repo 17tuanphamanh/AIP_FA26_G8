@@ -28,6 +28,7 @@ import {
   PARENT_PROCESSING,
   PARENT_REPLY,
   parentStatusLabel,
+  POLICY_REJECTED_LABEL,
   progressItems,
   progressLabel,
   progressTone,
@@ -917,5 +918,62 @@ describe("Q6 c2: khối 'chờ duyệt' (step B15) + ô nhập của cha khi ch�
     stubApi(() => v);
     renderChat();
     expect(await screen.findByPlaceholderText("Đang tiếp nhận yêu cầu…")).toBeTruthy();
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ người gửi tự dừng một ý
+
+describe("người gửi hủy / để hết hạn xác nhận một ý ≠ IT từ chối ≠ luật cấm", () => {
+  const stopped: DigestItem = {
+    child_id: C1, index: 1, title: "Đặt lại mật khẩu", kind: "rejection", needs: "none", step: "B12", origin: "requester_cancelled",
+    text: "Bạn đã hủy yêu cầu. Chưa thực hiện thao tác nào; nếu cần thực hiện, hãy tạo yêu cầu mới.",
+  };
+  const closed: ChildProgress[] = [
+    { child_id: C1, index: 1, title: "Đặt lại mật khẩu", progress: "closed", outcome: "rejected" },
+    { child_id: C2, index: 2, title: "Cài Visio", progress: "closed", outcome: "rejected" },
+  ];
+  const messagesOf = (item: unknown) => normalizeConversation([{ role: "assistant", kind: "digest", round: 2, text: "x", items: [item] }]);
+
+  it("itemLabel: theo origin; B12 không origin → chính sách; người duyệt → 'IT chưa duyệt'", () => {
+    expect(itemLabel(stopped)).toBe("Bạn đã hủy yêu cầu");
+    expect(itemLabel({ ...stopped, origin: "requester_expired" })).toBe("Đã hết thời gian xác nhận");
+    expect(itemLabel({ kind: "rejection", step: "B12" })).toBe(POLICY_REJECTED_LABEL);
+    expect(itemLabel({ kind: "rejection", step: "B16" })).toBe("IT chưa duyệt");
+    expect(itemLabel({ kind: "rejection" })).toBe("IT chưa duyệt");
+  });
+
+  it.each([
+    ["origin lạ", { ...stopped, origin: "requester_unknown" }],
+    ["bước khác", { ...stopped, step: "B16" }],
+    ["kind khác", { ...stopped, kind: "result" }],
+    ["thiếu step", { ...stopped, step: undefined }],
+  ])("normalizeConversation bỏ origin: %s", (_name, item) => {
+    expect(messagesOf(item)[0]?.digest?.items[0]).not.toHaveProperty("origin");
+  });
+
+  it("dải tiến độ: chỉ ý có khối tự dừng đổi nhãn; ticket cha không ghi 'Bị từ chối'", () => {
+    const progress = progressItems(closed, messagesOf(stopped))!;
+    expect(progress.map(progressLabel)).toStrictEqual(["Bạn đã hủy yêu cầu", "Không được duyệt"]);
+    expect(progress[1]).toStrictEqual(closed[1]);
+    expect(parentStatusLabel({ final_state: "S_REJECTED", waiting_for: null }, progress)).toBe(PARENT_DONE);
+    expect(parentStatusLabel({ final_state: "S_REJECTED", waiting_for: null }, progressItems(closed)!)).toBe("Bị từ chối");
+  });
+
+  it("ẩn mã của câu xác nhận trong khối CHỈ ở bước B12/B10; bấm nút vẫn gửi đủ mã", async () => {
+    const nonce = "0123456789ab";
+    const text = `Xác nhận trước khi thực hiện\nĐặt lại mật khẩu.\nLựa chọn: XÁC NHẬN ${nonce} | HỦY ${nonce}`;
+    const ask = (child_id: string, index: number, step: string): DigestItem => ({ child_id, index, title: "Việc", kind: "question", needs: "answer", step, text });
+    const calls = stubApi(() =>
+      view({ conversation: [{ ...DIGEST, items: [ask(C1, 1, "B12"), ask(C2, 2, "B11")] }], children_progress: PROGRESS.slice(0, 2) }),
+    );
+    renderChat();
+    await sendButton();
+    expect(block(C1).textContent).not.toContain(nonce);
+    expect(block(C2).textContent).toContain(nonce);
+    fireEvent.click(within(block(C1)).getByRole("button", { name: "Hủy thao tác" }));
+    typeAnswer(C2, 2, "LAP-0342");
+    fireEvent.click(await sendButton());
+    await waitFor(() => expect(replies(calls)).toHaveLength(1));
+    expect(JSON.parse(replies(calls)[0]!.body!)).toStrictEqual({ items: { [C1]: { answer: `HỦY ${nonce}` }, [C2]: { answer: "LAP-0342" } } });
   });
 });

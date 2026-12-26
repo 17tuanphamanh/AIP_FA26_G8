@@ -10,7 +10,7 @@ from typing import Any, Final
 
 from app.core.errors import DomainError
 from app.core.hashing import hash_action
-from app.domain.requester_choice import read_need_choice
+from app.domain.requester_choice import read_action_consent, read_need_choice
 
 S_NEW: Final = "S_NEW"
 S_SCREENING: Final = "S_SCREENING"
@@ -229,6 +229,27 @@ def check_transition(
         new = read_need_choice((fields or {}).get("need_choice"))
         if (old is not None and new is not None and old.selected is None and new.selected is not None
                 and old.model_copy(update={"selected": new.selected}) == new):
+            return
+    if (frm, to, step, event) == (S_ASSESSING, S_CLARIFYING, "B12", "requester_confirmation_asked"):
+        view = {**state, **(fields or {})}
+        consent = read_action_consent(view.get("action_consent"))
+        action, risk = view.get("intended_action"), view.get("risk")
+        if (consent is not None and consent.selected is None and action is not None
+                and consent.ticket_id == view.get("ticket_id")
+                and consent.requester_id == _field(view.get("requester_context"), "user_id")
+                and consent.action_hash == hash_action(action) and _field(risk, "decided_by") == "rule"
+                and _field(risk, "policy_decision") == "allow" and _field(risk, "route") == "AUTO"
+                and consent.rule_id == _field(risk, "matched_rule_id")):
+            return
+    # Local requester terminal stops use explicit audit reason, not an IT/policy rejection.
+    if (frm, to, step, event) == (S_CLARIFYING, S_REJECTED, "B11", "requester_confirmation_closed"):
+        previous = read_action_consent(state.get("action_consent"))
+        updated = read_action_consent((fields or {}).get("action_consent"))
+        stop = (fields or {}).get("consent_stop")
+        if previous is not None and updated is not None and previous.selected is None and (
+            (stop == "cancelled" and previous.model_copy(update={"selected": "cancelled"}) == updated)
+            or (stop == "expired" and previous == updated)
+        ):
             return
     if not is_allowed(
         {**state, **(fields or {})}, frm, to, rediagnose_on_new_slot=rediagnose_on_new_slot

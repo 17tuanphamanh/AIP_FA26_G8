@@ -85,6 +85,7 @@ from app.domain.messages import (
     question_msg,
 )
 from app.domain.multi_object import multi_object, multi_object_question
+from app.domain.requester_choice import CONSENT_STOP_NOTE
 from app.domain.slot_text import UNKNOWN_ACTION, describe_missing, scrub_slot_keys
 from app.domain.states import S_ASSESSING, S_CLARIFYING, S_ESCALATED
 from app.domain.target import TARGET_QUESTION, requester_id_of, sole_employee_code
@@ -287,6 +288,14 @@ def make(deps: NodeDeps) -> NodeFn:
         state: Any, missing: list[str], info: dict[str, Any], *, fixed_text: str | None = None,
         dropped: dict[str, Any] | None = None,
     ) -> dict[str, Any]:  # fmt: skip
+        if state.get("action_consent") is not None:
+            # The confirmed action can no longer be built (slot missing, device gone, unlock not needed): never ask again on that receipt.
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="requester_confirmation_stale",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed", missing_slots=missing,
+                escalation_note=CONSENT_STOP_NOTE, risk=None, consent_stop="invalid",
+                audit_detail={**info, "consent": "slots_changed", "write_calls": 0},
+            )  # fmt: skip
         turns = info["turn"]
         seen = None if fixed_text is not None else device_lookup(state)
         if seen == "other":  # Q2 M4: máy của người khác — không hỏi hành động, chuyển L2 ngay (như chốt P6 ở B15)

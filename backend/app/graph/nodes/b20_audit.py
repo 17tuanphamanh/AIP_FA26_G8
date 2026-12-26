@@ -99,7 +99,8 @@ def make(deps: NodeDeps) -> NodeFn:
             "total_turns": stored.total_turns,
             "total_duration_seconds": stored.total_duration_seconds,
             "detail": {"resolution_path": stored.resolution_path,
-                       "aggregate_status": stored.aggregate_status},
+                       "aggregate_status": stored.aggregate_status,
+                       **({"consent_stop": state["consent_stop"]} if state.get("consent_stop") in {"cancelled", "expired"} else {})},
         })  # fmt: skip
 
         update: dict[str, Any] = {"next": END}
@@ -122,6 +123,9 @@ def make(deps: NodeDeps) -> NodeFn:
                 state.get("escalation_reason_detail"), it_help=deps.enable_it_help,
                 repeat=await _session_repeats(state, code, ticket_id),
             ) + user_reason_suffix(state, deps.templates)  # fmt: skip
+            if state.get("consent_stop") == "invalid":
+                text = ("Chưa thực hiện thao tác nào vì không có xác nhận hợp lệ cho thao tác hiện tại. IT chỉ kiểm tra an toàn, "
+                        "không thực hiện thay. Nếu vẫn cần, hãy tạo yêu cầu mới.")  # fmt: skip
             ref = await effects.once(
                 state, "notify_user", deps.notifier.notify_user, ticket_id, text, "none", step="B20"
             )

@@ -4,7 +4,11 @@
 """
 
 import pytest
-from app.domain.slot_evidence import durations_in_text, lacks_evidence
+from app.domain.slot_evidence import (
+    bare_agreement,
+    durations_in_text,
+    lacks_evidence,
+)
 from app.domain.slots import sanitize_slots
 from app.settings import get_slots
 
@@ -100,6 +104,24 @@ def test_action_chi_bo_khi_mau_thuan(value: str, text: str, lacks: bool) -> None
 
 def test_action_ngoai_account_khong_xet() -> None:
     assert lacks_evidence("action", "grant_permission", "gia hạn quyền", intent_actions=frozenset({"grant_permission"})) is False
+
+
+@pytest.mark.parametrize(("text", "bare"), [
+    ("ừ", True), ("Ừ.", True), ("ok em", True), ("vâng ạ", True), ("đúng rồi nhé", True), ("dong y", True), ("ok làm luôn đi", True),
+    ("ừ, đặt lại mật khẩu", False), ("ok gia hạn giúp mình", False), ("mở khoá đi", False), ("nhé", False), ("30", False), ("", False),
+])  # fmt: skip
+def test_dong_y_trong(text: str, bare: bool) -> None:
+    assert bare_agreement(text) is bare
+
+
+@pytest.mark.parametrize(("intent", "action"), [("account", "reset_password"), ("vpn", "renew_vpn_cert"), ("access", "extend_permission")])
+def test_dong_y_trong_khong_chon_duoc_hanh_dong(intent: str, action: str) -> None:
+    clean, dropped = sanitize_slots(SLOTS.intents[intent], {"action": action}, text="ừ", allowed=frozenset({"action"}))
+    assert clean == {} and dropped == {"action": "slot_not_in_text"}
+
+
+def test_dong_y_trong_khi_chi_co_mot_hanh_dong_thi_giu() -> None:
+    assert lacks_evidence("action", "install_software", "ừ", intent_actions=frozenset({"install_software"})) is False
 
 
 def test_khoang_thoi_gian_doc_duoc() -> None:

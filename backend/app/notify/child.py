@@ -48,7 +48,7 @@ class NoticeStore(Protocol):
 
 def notice_kind(step: str, needs: str = "none") -> str:
     """`child_notices.kind` theo bước gọi `notify_user`; bước khác → `ValueError`."""
-    if step == "B10" and needs == "answer":
+    if step in {"B10", "B12"} and needs == "answer":
         return "question"  # fixed explicit mode choice, not a KB answer
     kind = NOTICE_KIND_BY_STEP.get(step)
     if kind is None:

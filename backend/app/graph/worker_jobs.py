@@ -119,7 +119,7 @@ class WorkerJobs:
             try:
                 await deliver_event(
                     self._runner, due.ticket_id, expected_status(due), {"kind": "timeout"},
-                    source="worker",
+                    source="worker", wait_generation=due.ref if due.kind != "approval" else None,
                 )  # fmt: skip
                 report.delivered += 1
             except (LateEvent, TicketNotFound):

@@ -80,6 +80,7 @@ from app.domain.messages import (
     result_text,
 )
 from app.domain.policy import referenced_facts
+from app.domain.requester_choice import CONSENT_STOP_NOTE
 from app.domain.states import S_CONFIRMING, S_ESCALATED
 from app.domain.ticket_state import ExecutionResult, RiskDecision
 from app.executor.errors import ExecutionInterrupted
@@ -88,6 +89,7 @@ from app.graph import effects
 from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
+from app.graph.requester_consent import consent_matches, consent_required
 from app.graph.tracing import NodeFn
 from app.risk.context import build_ctx
 from app.risk.policy_engine import evaluate
@@ -268,7 +270,8 @@ def make(deps: NodeDeps) -> NodeFn:
                 escalation_note=PRIOR_DOUBT_NOTE.format(prior=prior),
             )  # fmt: skip
         hours_mode = await deps.hours_mode.mode()  # D-97: cùng chế độ giả lập giờ như B12, đọc lại lúc thực thi
-        verdict = evaluate(action, build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=hours_mode))  # [1] P8: hiện hành
+        ctx = build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=hours_mode)
+        verdict = evaluate(action, ctx)  # [1] P8: hiện hành
         rule = {"policy_decision": verdict.decision, "matched_rule_id": verdict.rule_id,
                 "all_matched": verdict.all_matched, "write_calls": 0}  # fmt: skip
         if verdict.decision in ("deny", "technical_l2"):  # luật không cho chạy — kể cả đã duyệt
@@ -278,6 +281,14 @@ def make(deps: NodeDeps) -> NodeFn:
                 escalation_reason_detail="recheck_failed",
             )  # fmt: skip
         via_approval = bool(state.get("approval_id")) or state.get("approval_result") is not None
+        post_consent = state.get("action_consent") is not None
+        must_confirm = post_consent or (not via_approval and consent_required(state, action, enabled=deps.enable_requester_choice))
+        if must_confirm and (via_approval or not consent_matches(state, action, ctx, verdict)):
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
+                escalation_note=CONSENT_STOP_NOTE, audit_detail={**rule, "recheck": "requester_confirmation", "write_calls": 0},
+            )  # fmt: skip
         approved = False
         matched: bool | None = None
         decided_by: str | None = None
@@ -300,6 +311,12 @@ def make(deps: NodeDeps) -> NodeFn:
                     exit_code=ExitCode.E5.value, escalation_reason_detail="action_plan_changed_since_approval",
                 )  # fmt: skip
             row = await deps.approvals.get(state["approval_id"])  # P13: AI đã duyệt
+            if row is not None and row.ticket_id != state["ticket_id"]:  # phiếu của ticket KHÁC (dù cùng hash) không cho phép ghi ở đây
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                    audit_detail={**rule, "recheck": "approval_ticket_mismatch"}, exit_code=ExitCode.E5.value,
+                    escalation_reason_detail="recheck_failed",
+                )  # fmt: skip
             if row is not None and row.action_plan_hash != current:  # [2b] 4d P7: hai lớp — so thêm hash của PHIẾU (Việc treo 29)
                 return await goto(
                     state, S_ESCALATED, next_node="b20_audit", step="B17", event="action_plan_changed_since_approval",
@@ -362,7 +379,8 @@ def make(deps: NodeDeps) -> NodeFn:
             fresh: RequesterContext | None = RequesterContext.from_ad(ad_requester, requester.captured_at)
         except (DomainError, ValidationError):
             fresh = None
-        changed = [f for f in watched if fresh is None or getattr(fresh, f) != getattr(requester, f)]
+        identity_fields = tuple(RequesterContext.model_fields) if post_consent else watched
+        changed = [f for f in identity_fields if fresh is None or getattr(fresh, f) != getattr(requester, f)]
         if fresh is None or changed:
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
@@ -399,11 +417,21 @@ def make(deps: NodeDeps) -> NodeFn:
                 audit_detail={**rule, "recheck": "facts_unverified", "post_review": True}, exit_code=ExitCode.E5.value,
                 escalation_reason_detail="recheck_failed",
             )  # fmt: skip
-        calls = fact_recheck_calls(state, requester.user_id) if via_approval or post_review else []
-        if post_review and not calls:  # không có đường đọc lại đích → không xác nhận được dữ kiện còn đúng
+        strict_wait = post_review or post_consent
+        if post_consent and not same_recheck_target(state, action, requester):
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
-                audit_detail={**rule, "recheck": "facts_unverified", "post_review": True}, exit_code=ExitCode.E5.value,
+                audit_detail={**rule, "recheck": "facts_unverified", "post_consent": True}, exit_code=ExitCode.E5.value,
+                escalation_reason_detail="recheck_failed",
+            )  # fmt: skip
+        calls = fact_recheck_calls(state, requester.user_id) if via_approval or strict_wait else []
+        wait_detail = {"post_review": True} if post_review else {}
+        if post_consent:
+            wait_detail["post_consent"] = True
+        if strict_wait and not calls:  # không có đường đọc lại đích → không xác nhận được dữ kiện còn đúng
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                audit_detail={**rule, "recheck": "facts_unverified", **wait_detail}, exit_code=ExitCode.E5.value,
                 escalation_reason_detail="recheck_failed",
             )  # fmt: skip
         if calls:
@@ -424,24 +452,39 @@ def make(deps: NodeDeps) -> NodeFn:
                     escalation_reason_detail="tool_system_error",
                 )  # fmt: skip
             reread = fresh_facts(state, outs, requester.user_id)
-            if post_review and not watched_facts & set(reread):  # đọc được nhưng không ra fact nào luật dùng → chưa xác nhận được gì
+            if strict_wait and not watched_facts & set(reread):  # đọc được nhưng không ra fact nào luật dùng → chưa xác nhận được gì
                 return await goto(
                     state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
-                    audit_detail={**rule, "recheck": "facts_unverified", "post_review": True}, exit_code=ExitCode.E5.value,
+                    audit_detail={**rule, "recheck": "facts_unverified", **wait_detail}, exit_code=ExitCode.E5.value,
                     escalation_reason_detail="recheck_failed",
                 )  # fmt: skip
             # VPN chỉ đọc lại phần MÁY. Sau khi chờ L1, fact luật dùng mà không đọc lại được (theo người) cũng tính là đổi → chặn.
-            device_only = state.get("intent") == "vpn" and not post_review
+            device_only = state.get("intent") == "vpn" and not strict_wait
             snapshot = set(action.facts) & vpn.DEVICE_FACTS if device_only else set(action.facts)
             keys = watched_facts & (set(reread) | snapshot)
-            changed = sorted(k for k in keys if reread.get(k, _MISSING) != action.facts.get(k, _MISSING))
+            if post_consent:
+                # Compare the entire refreshable snapshot as well as all policy-relevant facts.
+                refreshable = set(action.facts) & vpn.DEVICE_FACTS if state.get("intent") == "vpn" else set(action.facts)
+                keys |= set(reread) | refreshable
+            changed = sorted(k for k in keys if (reread.get(k, _MISSING) != action.facts.get(k, _MISSING)
+                                                   or type(reread.get(k, _MISSING)) is not type(action.facts.get(k, _MISSING))))
             if changed:
                 return await goto(
                     state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
-                    audit_detail={**rule, "recheck": "facts_changed", "fields": changed, **({"post_review": True} if post_review else {})},
+                    audit_detail={**rule, "recheck": "facts_changed", "fields": changed, **wait_detail},
                     exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
                 )  # fmt: skip
 
+        if post_consent:
+            latest_hours = await deps.hours_mode.mode()
+            latest_ctx = build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=latest_hours)
+            latest_verdict = evaluate(action, latest_ctx)
+            if not consent_matches(state, action, latest_ctx, latest_verdict):
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                    exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed", escalation_note=CONSENT_STOP_NOTE,
+                    audit_detail={**rule, "recheck": "requester_confirmation_expired_or_changed", "write_calls": 0},
+                )  # fmt: skip
         try:  # [4–5]
             res = await deps.executor.execute(state["ticket_id"], run.turn_id, action)
         except ExecutionInterrupted as exc:  # `cause` chỉ là tên lớp lỗi (luật 8.9)

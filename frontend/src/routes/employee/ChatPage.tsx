@@ -14,12 +14,13 @@ import {
   TEXT_MAX,
   withBusyRetry,
 } from "../../api/tickets.ts";
-import type { Accepted, ParentReplyIn, TicketView } from "../../api/types.ts";
+import type { Accepted, ParentReplyIn, RequesterStop, TicketView } from "../../api/types.ts";
 import { Composer } from "../../components/Composer.tsx";
 import logoUrl from "../../assets/logo.svg";
 import { Conversation, USER_BUBBLE } from "../../components/Conversation.tsx";
 import { DigestMessage, type SendResult } from "../../components/DigestMessage.tsx";
-import { normalizeConversation } from "../../components/messages.ts";
+import { normalizeConversation, parseRequesterChoice } from "../../components/messages.ts";
+import { RequesterChoiceButtons } from "../../components/RequesterChoice.tsx";
 import { ProgressStrip } from "../../components/ProgressStrip.tsx";
 import { ApprovalClock } from "./ApprovalClock.tsx";
 import { clockDeadline } from "./approvalClock.ts";
@@ -27,7 +28,17 @@ import { latestRound, PARENT_FINAL_NOTE, PARENT_PROCESSING, parentStatusLabel, p
 import { ProgressStepper } from "./ProgressStepper.tsx";
 import { describeSendError, readNotices } from "./sendError.ts";
 import { REDACTED_NOTE, sessionTickets, titleOf, useSessionTickets } from "./sessionTickets.ts";
-import { POLL_PROCESSING_MS, finalNoteOf, handlingText, pollDelay, statusLabel, statusTone, type Tone } from "./status.ts";
+import {
+  POLL_PROCESSING_MS,
+  REQUESTER_STOP_LABEL,
+  finalNoteOf,
+  handlingText,
+  pollDelay,
+  requesterStopOf,
+  statusLabel,
+  statusTone,
+  type Tone,
+} from "./status.ts";
 import { StreamingText } from "./StreamingText.tsx";
 import { usePacedMessages } from "./usePacedMessages.ts";
 import { ThinkingBox } from "./ThinkingBox.tsx";
@@ -234,9 +245,14 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   // Đang chờ backend nhận câu trả lời / xác nhận vừa gửi → không mở lại ô nhập, nút của bước cũ.
   const waiting = view.final_state || settling ? null : view.waiting_for;
   // Nhiều ý (D-31): form CHỈ cho tin tổng hợp round lớn nhất và CHỈ khi cha đang chờ trả lời; tin cũ chỉ đọc.
-  const progress = progressItems(view.children_progress);
+  const progress = progressItems(view.children_progress, messages);
   const activeRound = waiting === "reply" ? latestRound(messages) : null;
-  const pillLabel = progress ? parentStatusLabel(view, progress) : statusLabel(view.final_state ?? view.status);
+  const stop = requesterStopOf(view, messages); // người gửi tự hủy / để hết hạn — khác "Bị từ chối" của IT hay chính sách
+  const pillLabel = progress
+    ? parentStatusLabel(view, progress)
+    : stop
+      ? REQUESTER_STOP_LABEL[stop]
+      : statusLabel(view.final_state ?? view.status);
   // N-TB P5 (sửa ĐP 27/10 00:05): "Chờ IT duyệt · còn mm:ss" CHỈ khi waiting_for = approval; độ lệch từ `server_now` đo lúc
   // nhận (`dataUpdatedAt`); ticket cha: `deadline` của cha như server trả.
   const deadline = clockDeadline(view, waiting);
@@ -250,6 +266,9 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
     />
   ) : null;
   const composer = composerFor(view, waiting, settling, deadline !== null && deadline === expiredDeadline, progress !== null);
+  const latest = messages.at(-1);
+  const explicitChoice = waiting === "clarify" && latest?.role === "assistant" && latest.kind === "question"
+    ? parseRequesterChoice(latest.text, latest.origin) : null;
   const followUp = Boolean(view.final_state) && view.can_follow_up === true; // Q13b: ô "Hỏi tiếp" trên ticket đã kết thúc
 
   return (
@@ -323,6 +342,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
           ) : null}
           <ActionPanel
             view={view}
+            stop={stop}
             clock={clock}
             waiting={waiting}
             settling={settling}
@@ -350,7 +370,10 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
                 {error ?? waitNote}
               </p>
             ) : null}
-            <Composer
+            {explicitChoice ? (
+              <RequesterChoiceButtons choice={explicitChoice} disabled={sending}
+                onSelect={(value) => void run(() => sendMessage(ticketId, value))} />
+            ) : <Composer
               variant="chat"
               label={composer.label}
               placeholder={composer.placeholder}
@@ -363,7 +386,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
               disabled={!composer.enabled}
               busy={sending}
               error={fieldError}
-            />
+            />}
             <p className="text-center text-label font-normal text-ink-2">Trợ lý AI có thể nhầm — hãy đọc kỹ hướng dẫn trước khi làm theo.</p>
           </div>
         </div>
@@ -393,6 +416,8 @@ function composerFor(view: TicketView, waiting: TicketView["waiting_for"], settl
 
 type ActionPanelProps = {
   view: TicketView;
+  /** Người gửi tự dừng ticket (`requesterStopOf`). */
+  stop: RequesterStop | undefined;
   waiting: TicketView["waiting_for"];
   settling: boolean;
   sending: boolean;
@@ -417,11 +442,11 @@ function TurnAvatar({ busy }: { busy: boolean }) {
   );
 }
 
-function ActionPanel({ view, waiting, settling, sending, parent, replyShown, clock, streamShown, onConfirm }: ActionPanelProps) {
+function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShown, clock, streamShown, onConfirm }: ActionPanelProps) {
   if (view.final_state) {
     return (
       <div className="flex flex-col items-start gap-3 rounded-group border border-line bg-group p-5 motion-safe:animate-rise-in" data-testid="final-note">
-        <p>{parent ? PARENT_FINAL_NOTE : finalNoteOf(view)}</p>
+        <p>{parent ? PARENT_FINAL_NOTE : finalNoteOf(view, stop)}</p>
         {parent && view.handling?.length ? (
           <ul data-testid="handling-lines" className="flex list-disc flex-col gap-1 pl-5 text-secondary">
             {view.handling.map((h) => (

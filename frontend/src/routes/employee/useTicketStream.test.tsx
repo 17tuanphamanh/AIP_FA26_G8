@@ -170,4 +170,17 @@ describe("displayText / reconcile — không hiện trùng tin", () => {
     const user: Message = { role: "user", kind: "", text: "Mở VPN rồi kết nối lại.", sources: [] };
     expect(reconcile([user], [stream({ ended: true })]).streaming).toHaveLength(1); // tin người dùng không bao giờ khớp
   });
+
+  it("câu xác nhận / tin người gửi tự dừng (`origin`) không chạy chữ → không đếm vào thứ tự, không bị ẩn", () => {
+    const preview: Message = { role: "assistant", kind: "question", text: "Xác nhận trước khi thực hiện\n…", sources: [], origin: "action_consent" };
+    const asked: Message = { role: "assistant", kind: "question", text: "Bạn dùng máy nào?", sources: [] };
+    const live = stream({ id: "question:1", kind: "question", text: "Bạn dùng" });
+    expect(reconcile([preview], [live])).toMatchObject({ official: [preview], streaming: [live] });
+    expect(reconcile([preview, asked], [live]).official).toEqual([preview]);
+    const ended = reconcile([preview, asked], [{ ...live, text: asked.text, ended: true }]); // tải lại: không còn bản chạy chữ trùng
+    expect(ended.official).toEqual([preview, asked]);
+    expect(ended.streaming).toHaveLength(0);
+    // Bản chạy chữ cũ trùng nguyên văn câu xác nhận cũng không được coi là khớp với nó.
+    expect(reconcile([preview], [{ ...live, text: preview.text, ended: true }]).streaming).toHaveLength(1);
+  });
 });

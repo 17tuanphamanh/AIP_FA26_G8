@@ -161,6 +161,21 @@ async def test_h1_approval_hash_of_other_action_is_e5() -> None:
     assert env.writes_total() == 0 and env.txlog.rows == []
 
 
+@pytest.mark.parametrize("at", [AFTER_HOURS, IN_HOURS], ids=["20h-R18", "10h-R20"])
+async def test_approval_of_another_ticket_is_e5_zero_writes(at: datetime) -> None:
+    """Phiếu `approved`, hash khớp, người duyệt hợp lệ — nhưng là phiếu của ticket t2 → E5 `recheck_failed`, 0 ghi, chưa tra AD."""
+    env = Env(at)
+    action = _action()
+    a_id = await env.approved(action)
+    env.h.approvals._table[a_id]["ticket_id"] = "t2"
+    out = await env.node(_state(action, a_id, state_hash=hash_action(action)))
+    assert _exit(out) == (S_ESCALATED, "E5", "recheck_failed")
+    [row] = env.rows("recheck_failed")
+    assert (row["step"], row["detail"]["recheck"], row["detail"]["write_calls"]) == ("B17", "approval_ticket_mismatch", 0)
+    assert env.writes_total() == 0 and env.txlog.rows == []
+    assert env.ad.calls == 0 and env.rows("executed_ok") == []
+
+
 # ---- h2: hash phiếu khớp (đối chứng) ----------------------------------------------------------------------------------------
 
 

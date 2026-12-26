@@ -31,7 +31,9 @@ export function displayText(raw: string): string {
 }
 
 /** Khớp tin đang chạy chữ với tin chính thức (cùng loại, cùng thứ tự — hoặc cùng chữ). Tin xong mà chính thức đã có → bỏ bản
- *  chạy chữ (KHÔNG hiện trùng); chưa xong mà chính thức đã có → ẩn bản chính thức tới khi `message_end`. */
+ *  chạy chữ (KHÔNG hiện trùng); chưa xong mà chính thức đã có → ẩn bản chính thức tới khi `message_end`.
+ *  Tin có `origin` (câu xác nhận của người gửi, tin người gửi tự dừng) không bao giờ được stream và backend không đếm vào `ordinal`
+ *  (api/events.py `pick_message`) → bỏ khỏi phép khớp, nếu không thứ tự lệch và câu xem trước bị ẩn nhầm. */
 export function reconcile(
   messages: readonly Message[],
   streamed: readonly StreamMessage[],
@@ -39,7 +41,7 @@ export function reconcile(
   const hidden = new Set<number>();
   const streaming: StreamMessage[] = [];
   for (const s of streamed) {
-    const same = messages.flatMap((m, i) => (m.role === "assistant" && !m.digest && m.kind === s.kind ? [i] : []));
+    const same = messages.flatMap((m, i) => (m.role === "assistant" && !m.digest && !m.origin && m.kind === s.kind ? [i] : []));
     const byOrdinal = same[s.ordinal - 1];
     if (s.ended) {
       const shown = displayText(s.text);

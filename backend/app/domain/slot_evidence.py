@@ -10,6 +10,7 @@ Luật (tất định, so trên bản chữ thường VÀ bản bỏ dấu):
   ngày); số ngày LLM điền phải bằng một trong các khoảng thời gian đọc được.
 - `action` (account): chỉ bỏ khi câu có dấu vết của hành động KIA mà không có dấu vết của hành động LLM chọn (mâu thuẫn) — câu không nói rõ
   thì giữ như cũ (luồng chỉ tả lỗi đã chốt AUTO, C1 12/11).
+- `action` (intent có từ hai hành động trở lên): câu CHỈ là lời đồng ý trống ("ừ", "ok em", "vâng ạ") không cho biết chọn hành động nào → bỏ.
 Không khớp → `slot_not_in_text` → B11 hỏi câu cố định / câu hỏi slot như khi LLM để trống. Chiều an toàn: chỉ thêm câu hỏi.
 """
 
@@ -55,6 +56,13 @@ _NUM: Final = r"\d{1,3}|" + "|".join(sorted({*_NUMBER_WORDS, *_FOLDED_NUMBERS}, 
 _UNIT: Final = "|".join(sorted({*_UNIT_DAYS, *_FOLDED_UNITS}, key=len, reverse=True))
 _SPAN: Final = re.compile(rf"(?<!\w)({_NUM})\s*({_UNIT})(?!\w)")
 _BARE_NUMBER: Final = re.compile(r"\s*(\d{1,3})\s*(?:ngày|ngay)?\s*[.!]?\s*")
+# Lời đồng ý trống (so trên bản bỏ dấu): MỌI từ thuộc hai tập dưới và có ít nhất một từ đồng ý. Thêm từ nào khác là không còn trống.
+_AGREE: Final = frozenset({
+    "u", "uh", "uhm", "um", "o", "ok", "oke", "okay", "oki", "okie", "yes", "yep", "vang", "da", "dung", "duoc", "phai", "co", "dong", "y",
+})  # fmt: skip
+_AGREE_FILLER: Final = frozenset({
+    "roi", "nhe", "nha", "a", "di", "vay", "the", "em", "anh", "chi", "ban", "minh", "lam", "luon", "giup", "voi",
+})  # fmt: skip
 
 
 def _hit(pair: tuple[re.Pattern[str], re.Pattern[str]], text: str) -> bool:
@@ -76,6 +84,12 @@ def durations_in_text(text: str) -> frozenset[int]:
     return frozenset(d for d in found if d > 0)
 
 
+def bare_agreement(text: str) -> bool:
+    """Câu chỉ là lời đồng ý, không nêu nội dung nào ("ừ", "ok em", "đúng rồi ạ")."""
+    words = set(re.findall(r"\w+", _fold(text.casefold())))
+    return bool(words & _AGREE) and words <= _AGREE | _AGREE_FILLER
+
+
 def lacks_evidence(key: str, value: str, text: str, *, intent_actions: frozenset[str] = frozenset()) -> bool:
     """True khi slot chuẩn hoá `key=value` KHÔNG có dấu vết trong `text` (câu đã che) → bỏ `slot_not_in_text`. Khoá khác → False."""
     if key == "account_type":
@@ -86,6 +100,8 @@ def lacks_evidence(key: str, value: str, text: str, *, intent_actions: frozenset
         return pair is None or not _hit(pair, text)
     if key == "duration":
         return not value.isdigit() or int(value) not in durations_in_text(text)
+    if key == "action" and len(intent_actions) > 1 and bare_agreement(text):
+        return True
     if key == "action" and intent_actions == {"reset_password", "unlock_account"}:
         unlock, reset = _hit(_UNLOCK, text), _hit(_RESET, text)
         return (value == "reset_password" and unlock and not reset) or (value == "unlock_account" and reset and not unlock)

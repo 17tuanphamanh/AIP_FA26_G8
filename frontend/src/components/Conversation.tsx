@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import logoUrl from "../assets/logo.svg";
 import { AVATAR_CLASS } from "./avatar.ts";
 import { DigestMessage } from "./DigestMessage.tsx";
-import type { Digest, Message } from "./messages.ts";
+import { type Digest, type Message, parseRequesterChoice } from "./messages.ts";
 import { RejectionText } from "./RejectionText.tsx";
 import { SafeMarkdown } from "./SafeMarkdown.tsx";
 import { Sources } from "./Sources.tsx";
@@ -16,7 +16,8 @@ import { Sources } from "./Sources.tsx";
  *  không chạy: chữ đã nằm sẵn trên màn, chỉ đổi sang bản chính thức — không nháy. */
 function AssistantMessage({ message, enter = true }: { message: Message; enter?: boolean }) {
   const [animate] = useState(enter);
-  const plain = <p className="whitespace-pre-line">{message.text}</p>;
+  const choice = message.kind === "question" ? parseRequesterChoice(message.text, message.origin) : null;
+  const plain = <p className="whitespace-pre-line wrap-anywhere">{choice?.lead ?? message.text}</p>;
   return (
     <div className={`flex items-start gap-3 ${animate ? "motion-safe:animate-rise-in" : ""}`} data-kind={message.kind}>
       <img src={logoUrl} alt="" width={28} height={28} className={AVATAR_CLASS} />

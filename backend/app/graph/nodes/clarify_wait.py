@@ -36,14 +36,28 @@ from typing import Any
 
 from langgraph.types import interrupt
 
+from app.core.hashing import hash_action
 from app.core.turn_budget import TurnBudgetExceeded
 from app.domain.exit_codes import ExitCode
-from app.domain.messages import combine_triage, last_question, user_msg
+from app.domain.messages import combine_triage, last_question, rejection_msg, user_msg
 from app.domain.personal_account import personal_account_mentioned
-from app.domain.requester_choice import read_need_choice
+from app.domain.requester_choice import (
+    CONSENT_CANCELLED_TEXT,
+    CONSENT_EXPIRED_TEXT,
+    CONSENT_STOP_NOTE,
+    ActionConsent,
+    read_action_consent,
+    read_need_choice,
+)
 from app.domain.reverse_action import reverse_action_kind
 from app.domain.slots import audit_dropped, sanitize_slots
-from app.domain.states import S_CLARIFYING, S_ESCALATED, S_RETRIEVING, S_SCREENING
+from app.domain.states import (
+    S_CLARIFYING,
+    S_ESCALATED,
+    S_REJECTED,
+    S_RETRIEVING,
+    S_SCREENING,
+)
 from app.domain.target import requester_id_of, target_check
 from app.graph import effects
 from app.graph.context import current_run
@@ -70,6 +84,9 @@ def make(deps: NodeDeps) -> NodeFn:
                 state, S_ESCALATED, next_node="b20_audit", step="B11", event="injection_in_reply",
                 exit_code=ExitCode.E0.value, escalation_reason_detail="injection_in_reply",
             )  # fmt: skip
+        if state.get("action_consent") is not None:
+            # Existing screening still runs first. The command is never interpreted by LLM.
+            return await _requester_reply(state, ev, deps.privacy.redact_text(raw).text)
         if ev["kind"] == "timeout":
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B11", event="clarify_timeout",
@@ -123,6 +140,53 @@ def make(deps: NodeDeps) -> NodeFn:
                 escalation_reason_detail="turn_budget_exceeded",
             )  # fmt: skip
 
+    async def _requester_reply(state: Any, ev: dict[str, Any], text: str) -> dict[str, Any]:
+        receipt = read_action_consent(state.get("action_consent"))
+        action = state.get("intended_action")
+        selected = receipt.choose(
+            text, ticket_id=state["ticket_id"], actor_id=ev.get("actor_id"), action_hash=hash_action(action),
+            now=current_run().clock.now(),
+        ) if receipt is not None and action is not None and ev.get("kind") == "user_reply" else None
+        bound = (
+            receipt is not None and action is not None and receipt.ticket_id == state["ticket_id"]
+            and receipt.requester_id == requester_id_of(state) and receipt.action_hash == hash_action(action)
+            and receipt.selected is None
+        )
+        if bound and receipt is not None:
+            if selected == "cancelled":
+                return await _close_requester(state, receipt, cancelled=True)
+            if current_run().clock.now() >= receipt.expires_at:
+                return await _close_requester(state, receipt, cancelled=False)
+        if receipt is None or selected != "confirmed":
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="requester_confirmation_stopped",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed", escalation_note=CONSENT_STOP_NOTE,
+                audit_detail={"consent": "invalid", "write_calls": 0}, risk=None, consent_stop="invalid",
+            )  # fmt: skip
+        return await goto(
+            state, S_CLARIFYING, next_node="b11_slots", step="B11", event="requester_confirmed",
+            action_consent=receipt.model_copy(update={"selected": selected}).model_dump(mode="json"),
+            audit_detail={"consent": "confirmed", "action_hash": receipt.action_hash},
+            conversation=[user_msg("Xác nhận thực hiện")],
+        )  # fmt: skip
+
+    async def _close_requester(state: Any, receipt: ActionConsent, *, cancelled: bool) -> dict[str, Any]:
+        outcome = "cancelled" if cancelled else "expired"
+        text = CONSENT_CANCELLED_TEXT if cancelled else CONSENT_EXPIRED_TEXT
+        ref = await effects.once(
+            state, "notify_user", deps.notifier.notify_user, state["ticket_id"], text, "none",
+            step="B12", sub="requester_confirmation_closed",
+        )  # fmt: skip
+        updated = receipt.model_copy(update={"selected": "cancelled"}) if cancelled else receipt
+        message = {**rejection_msg(text, ref), "origin": f"requester_{outcome}"}
+        messages = [user_msg("Hủy thao tác"), message] if cancelled else [message]
+        return await goto(
+            state, S_REJECTED, next_node="b20_audit", step="B11", event="requester_confirmation_closed",
+            action_consent=updated.model_dump(mode="json"), consent_stop=outcome,
+            risk=None, close_reason=None, exit_code=None, conversation=messages,
+            audit_detail={"consent": outcome, "write_calls": 0},
+        )  # fmt: skip
+
     async def _extract(state: Any, text: str, info: dict[str, Any]) -> dict[str, Any]:
         missing = list(state.get("missing_slots") or [])
         try:
@@ -146,6 +210,8 @@ def make(deps: NodeDeps) -> NodeFn:
         spec = deps.slots.intents[state["intent"]]
         prefixes = deps.slots.device_prefixes  # Q4
         clean, dropped = sanitize_slots(spec, got.slots, text=text, allowed=frozenset(missing), device_prefixes=prefixes)  # 3-Q1 + P2
+        if got.off_topic:
+            clean = {}  # prompt requires off-topic => no slots; never build from contradictory model output
         merged = {**(state.get("slots") or {}), **clean}
         mention, reason = target_check(state["intent"], merged, dropped, spec.keys, text, requester_id_of(state),
                                        device_prefixes=prefixes)  # L-03  # fmt: skip
