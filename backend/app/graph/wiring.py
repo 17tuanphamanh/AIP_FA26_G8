@@ -322,6 +322,7 @@ async def _open(
         enable_proactive_diagnosis=settings.enable_proactive_diagnosis, enable_it_help=settings.enable_it_help,
         enable_kb_followup=settings.enable_kb_followup,
         enable_query_rewrite=settings.enable_query_rewrite,
+        enable_requester_choice=settings.enable_requester_choice,
         grounding_gate_actions=settings.grounding_gate_actions, commit_sha=settings.app_git_sha,
         output_guard=OutputGuard.from_config(settings.config_dir, settings.output_canaries),
         privacy=privacy,

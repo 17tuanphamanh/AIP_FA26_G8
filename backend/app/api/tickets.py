@@ -446,7 +446,7 @@ async def post_message(
     await record_redacted(desk, request, p, ticket_id, redacted)
     await start_event(
         desk.runner, ticket_id, S_CLARIFYING,
-        {"kind": "user_reply", "text": redacted.text, "screen_hit": hit_payload(injection.match(body.text))},  # D-92: chỉ mã mẫu
+        {"kind": "user_reply", "text": redacted.text, "actor_id": p.user_id, "screen_hit": hit_payload(injection.match(body.text))},  # D-92: chỉ mã mẫu
         spawn=desk.background.spawn, session_id=p.session_id,
     )  # fmt: skip
     return _accepted(ticket_id, S_CLARIFYING, redacted.notices)
@@ -529,7 +529,7 @@ async def reply(
     try:
         await start_event(
             desk.runner, ticket_id, S_CONFIRMING,
-            {"kind": "reply", "items": redacted.items, "screen_hits": reply_hits(_reply_texts(body.items))},  # D-92: chỉ mã mẫu
+            {"kind": "reply", "items": redacted.items, "actor_id": p.user_id, "screen_hits": reply_hits(_reply_texts(body.items))},  # D-92: chỉ mã mẫu
             spawn=desk.background.spawn,
             session_id=p.session_id, wait_node="parent_reply_wait", validate=_items_match(redacted.items),
         )  # fmt: skip

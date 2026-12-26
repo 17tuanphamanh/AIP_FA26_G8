@@ -221,6 +221,8 @@ class Settings(BaseSettings):
     # D-80 (chấm thử 11/11): câu hỏi thông tin dưới ngưỡng truy hồi → LLM viết lại câu (có dấu, mở viết tắt, bỏ lời chào) rồi truy hồi lại
     # MỘT lần với CÙNG ngưỡng. Tắt → E3 ngay như trước (phương án lùi).
     enable_query_rewrite: bool = True
+    # Local demo only: explicit requester choice before an ambiguous B10 route.
+    enable_requester_choice: bool = False
     # D-79 (11/11, bản nộp main — lô Q13b): "Hỏi tiếp" sau khi ticket đã kết thúc — ticket MỚI kèm `follows_ticket_id`, B3 nhận một dòng
     # gợi ý dựng từ cột đóng của ticket cũ. Tắt → API từ chối `follows_ticket_id` (422), `can_follow_up` luôn false (FE ẩn ô nhập).
     enable_session_memory: bool = True
@@ -364,6 +366,12 @@ class Settings(BaseSettings):
                 f"EVAL_MODE=true chỉ dùng được khi APP_ENV ∈ {sorted(EVAL_MODE_ENVS)} "
                 f"(đang là {self.app_env!r}) — từ chối khởi động"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _requester_choice_guard(self) -> "Settings":
+        if self.enable_requester_choice:
+            self.require_dev_fakes("ENABLE_REQUESTER_CHOICE (local demo)")
         return self
 
     @model_validator(mode="after")

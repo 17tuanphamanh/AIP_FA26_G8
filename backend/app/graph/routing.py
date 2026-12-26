@@ -58,11 +58,17 @@ REVIEW_WAIT_NODES: Final[Mapping[str, str]] = {RISK_REVIEW_NODE: "B14"}
 
 
 def routes_for(*, risk_review: bool = False) -> Mapping[str, frozenset[str]]:
-    if not risk_review:
-        return ROUTES
-    return {
+    # Receipt-specific edges are guarded by check_transition and retained for safe restart/flag rollback.
+    routes = {
         **ROUTES,
-        "b12_assess": ROUTES["b12_assess"] | {RISK_REVIEW_NODE},
+        "b10_route": ROUTES["b10_route"] | {"clarify_wait"},
+        "clarify_wait": ROUTES["clarify_wait"] | {"b10_route"},
+    }
+    if not risk_review:
+        return routes
+    return {
+        **routes,
+        "b12_assess": routes["b12_assess"] | {RISK_REVIEW_NODE},
         RISK_REVIEW_NODE: frozenset({"b12_assess", RISK_REVIEW_NODE, AUDIT}),
     }
 

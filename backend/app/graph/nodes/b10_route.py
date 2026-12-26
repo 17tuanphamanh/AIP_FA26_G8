@@ -65,9 +65,12 @@ from app.domain.messages import (
     answer_msg,
     followup_note,
     last_answer,
+    question_msg,
     symptom_intro,
 )
-from app.domain.states import S_CONFIRMING, S_ESCALATED, S_RETRIEVING
+from app.domain.requester_choice import NeedChoice, read_need_choice
+from app.domain.states import S_CLARIFYING, S_CONFIRMING, S_ESCALATED, S_RETRIEVING
+from app.domain.target import requester_id_of
 from app.domain.ticket_state import ChunkRef
 from app.graph import effects
 from app.graph.context import current_run
@@ -194,6 +197,18 @@ def make(deps: NodeDeps) -> NodeFn:
         if state.get("intent") in ANSWER_ONLY_INTENTS:  # D-76: chỉ trả lời — ép `info`, KHÔNG gọi b10_need_type
             info["need_type"], info["answer_only"] = "info", True
             return await _answer(state, info, chunks, kb_version, above, symptom=False)
+        # The server-selected mode controls intent, not authority. Preserve the original redacted question.
+        saved = read_need_choice(state.get("need_choice"))
+        if state.get("need_choice") is not None:
+            if (saved is None or saved.selected is None or saved.ticket_id != state["ticket_id"]
+                    or saved.requester_id != requester_id_of(state) or current_run().clock.now() >= saved.expires_at):
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B10", event="need_choice_invalid",
+                    exit_code=ExitCode.E4.value, escalation_reason_detail="clarification_exhausted",
+                )  # fmt: skip
+            info["need_type"], info["requester_chosen"] = saved.selected, True
+            out = await _continue(state, info, chunks, kb_version, above, saved.selected, chosen=True)
+            return {**out, "need_choice": None}
         try:
             need, meta = await deps.llm.complete(
                 "fast", "b10_need_type",
@@ -213,16 +228,53 @@ def make(deps: NodeDeps) -> NodeFn:
                 exit_code=ExitCode.E2.value, escalation_reason_detail="llm_unavailable",
             )  # fmt: skip
         info["need_type"], info["prompt"] = need.type, f"{meta.prompt_id}@{meta.prompt_version}"
-        need_type = need.type
-        if need_type == "info" and (state.get("slots") or {}).get("action") in INFO_TO_ACTION_SLOTS:
+        if deps.enable_requester_choice and need.confidence < deps.constants.TAU_INTENT:
+            return await _ask_need_choice(state, info)
+        return await _continue(state, info, chunks, kb_version, above, need.type)
+
+    async def _ask_need_choice(state: Any, info: dict[str, Any]) -> dict[str, Any]:
+        run = current_run()
+        requester = requester_id_of(state)
+        if not requester:
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B10", event="need_choice_invalid",
+                exit_code=ExitCode.E4.value, escalation_reason_detail="clarification_exhausted",
+            )  # fmt: skip
+        deadline = run.clock.now() + timedelta(hours=deps.constants.CLARIFY_TIMEOUT_HOURS)
+        pending = NeedChoice.open(state["ticket_id"], requester, run.turn_id, deadline)
+        text = pending.prompt()
+        if deps.output_guard.violation(text) is not None:
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B10", event="output_guard_block",
+                exit_code=ExitCode.E3.value, escalation_reason_detail="output_guard_block",
+            )  # fmt: skip
+        ref = await effects.once(
+            state, "notify_user", deps.notifier.notify_user, state["ticket_id"], text, "answer",
+            step="B10", sub="need_choice",
+        )  # fmt: skip
+        await effects.once(
+            state, "deadline_set", deps.deadlines.set, state["ticket_id"], "clarify", deadline, run.turn_id,
+            step="B10", sub="need_choice",
+        )  # fmt: skip
+        return await goto(
+            state, S_CLARIFYING, next_node="clarify_wait", step="B10", event="need_choice_asked",
+            audit_detail={**info, "uncertain_mode": True}, need_choice=pending.model_dump(mode="json"),
+            conversation=[question_msg(text, ref)],
+        )  # fmt: skip
+
+    async def _continue(
+        state: Any, info: dict[str, Any], chunks: list[ChunkRef], kb_version: str, above: bool,
+        need_type: str, *, chosen: bool = False,
+    ) -> dict[str, Any]:  # fmt: skip
+        if not chosen and need_type == "info" and (state.get("slots") or {}).get("action") in INFO_TO_ACTION_SLOTS:
             info["need_type_override"], need_type = "view_permissions_slot", "action"  # K3 (V22): B3 đã nhận việc xem quyền
-        if vpn_status_fallback(state):  # D-100: hỏi trạng thái chứng chỉ máy của mình → kiểm tra (chỉ đọc), không trả lời bằng KB
+        if not chosen and vpn_status_fallback(state):  # D-100: hỏi trạng thái chứng chỉ máy của mình → kiểm tra (chỉ đọc), không trả lời bằng KB
             info["need_type_override"] = "vpn_status_question"
             return await goto(
                 state, S_RETRIEVING, next_node="b11_slots", step="B10", event="needs_action", audit_detail=info,
                 need_type="action", slots={**(state.get("slots") or {}), "action": "check_vpn_status"},
             )  # fmt: skip
-        info["symptom_to_info"] = symptom = need_type == "action" and symptom_to_info(state)
+        info["symptom_to_info"] = symptom = not chosen and need_type == "action" and symptom_to_info(state)
         if need_type == "action" and not symptom:
             if deps.grounding_gate_actions and not above:  # S0-P11: ablation — hành vi 3h (B9 chặn cả hành động)
                 return await goto(

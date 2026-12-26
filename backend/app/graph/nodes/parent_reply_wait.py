@@ -57,6 +57,8 @@ def make(deps: NodeDeps) -> NodeFn:
             if await effects.peek(state, "child_event", step="B5", sub=sub) is not None:
                 continue  # đã giao + ghi ở lần chạy trước của lượt này (D-18)
             event = child_event(awaiting[cid], None if timeout else items[cid], _hit(hits.get(cid)))
+            if not timeout and "actor_id" in ev:
+                event["actor_id"] = ev["actor_id"]  # authenticated owner of parent; leaf also checks its requester
             outcome = await run.children.deliver(cid, awaiting[cid], event)
             if outcome == "skipped":
                 skipped.append(cid)  # lệch node/trạng thái — đã giao trước đó hoặc con đã đi tiếp; KHÔNG late_event

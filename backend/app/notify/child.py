@@ -46,8 +46,10 @@ class NoticeStore(Protocol):
         ...
 
 
-def notice_kind(step: str) -> str:
+def notice_kind(step: str, needs: str = "none") -> str:
     """`child_notices.kind` theo bước gọi `notify_user`; bước khác → `ValueError`."""
+    if step == "B10" and needs == "answer":
+        return "question"  # fixed explicit mode choice, not a KB answer
     kind = NOTICE_KIND_BY_STEP.get(step)
     if kind is None:
         raise ValueError(f"notify_user của ticket con ở bước lạ {step!r} — không có loại notice")
@@ -72,7 +74,7 @@ class ChildAwareNotifier:
         if call is None:  # D-31: con chỉ để lại notice, và chỉ qua effects.once (khoá idempotent của dòng notice)
             raise ValueError(f"notify_user của ticket con {ticket_id} ngoài effects.once")
         notice_id = await self._store.insert(
-            parent_id=parent_id, child_id=ticket_id, source_step=call.step, kind=notice_kind(call.step), needs=needs,
+            parent_id=parent_id, child_id=ticket_id, source_step=call.step, kind=notice_kind(call.step, needs), needs=needs,
             body=text, effect_key=call.key,
         )  # fmt: skip
         return f"notice:{notice_id}"

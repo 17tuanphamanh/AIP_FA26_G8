@@ -205,6 +205,7 @@ WAITING_LABEL: Final[Mapping[str, str]] = {
 # Dòng audit sinh ra MỘT tin trả lời cho người dùng → loại tin trong `conversation` (digest của cha: giao diện sẵn có lo, không stream).
 MESSAGE_KIND: Final[Mapping[tuple[str, str], str]] = {
     ("B10", "deflected_info_only"): "answer",
+    ("B10", "need_choice_asked"): "question",
     ("B11", "asked"): "question",
     ("B3", "triage_asked"): "question",  # Q1: tin `origin="triage"` — `pick_message` tách khỏi câu hỏi B11
     ("B18", "executed_ok"): "result",

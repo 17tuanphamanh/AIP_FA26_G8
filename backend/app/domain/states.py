@@ -10,6 +10,7 @@ from typing import Any, Final
 
 from app.core.errors import DomainError
 from app.core.hashing import hash_action
+from app.domain.requester_choice import read_need_choice
 
 S_NEW: Final = "S_NEW"
 S_SCREENING: Final = "S_SCREENING"
@@ -222,6 +223,13 @@ def check_transition(
     rule = forbidden_rule(state, frm, to, step=step, event=event, fields=fields)
     if rule is not None:
         raise IllegalTransition(frm, to, rule.id)
+    # Local demo: only a pending, unchanged B10 receipt can return to retrieval.
+    if (frm, to, step, event) == (S_CLARIFYING, S_RETRIEVING, "B11", "need_choice_selected"):
+        old = read_need_choice(state.get("need_choice"))
+        new = read_need_choice((fields or {}).get("need_choice"))
+        if (old is not None and new is not None and old.selected is None and new.selected is not None
+                and old.model_copy(update={"selected": new.selected}) == new):
+            return
     if not is_allowed(
         {**state, **(fields or {})}, frm, to, rediagnose_on_new_slot=rediagnose_on_new_slot
     ):

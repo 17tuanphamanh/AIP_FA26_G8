@@ -148,6 +148,7 @@ class TicketState(TypedDict, total=False):
     kb_version: str | None
     intent_filter_fallback: bool
     need_type: Literal["info", "action"] | None
+    need_choice: dict[str, Any] | None  # typed NeedChoice, serialized JSON; only B10/clarify_wait write.
     answer_ref: str | None  # B10 (3g): ref do `notify_user` trả cho câu trả lời — phase3 3.1
     # hành động + rủi ro + duyệt
     intended_action: Action | None

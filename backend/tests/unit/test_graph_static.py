@@ -7,12 +7,14 @@ thái vào của node suy từ các goto khác trỏ tới nó; mọi cặp (và
 
 import ast
 from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import app.graph.nodes
 import pytest
 from app.domain import states
+from app.domain.requester_choice import NeedChoice
 from app.domain.states import S_NEW, forbidden_rule, is_allowed
 from app.graph.routing import (
     AUDIT,
@@ -115,6 +117,16 @@ def test_every_entry_to_exit_pair_passes_is_allowed() -> None:
                 if (frm, to) in states.DENY_ONLY:  # D-104 R3A: chỉ B12, chỉ khi luật cấm quyết định
                     assert node == "b12_assess"
                     assert is_allowed({**view, "risk": {"decided_by": "rule", "policy_decision": "deny"}}, frm, to)
+                    continue
+                if (frm, to, step, event) == (states.S_CLARIFYING, states.S_RETRIEVING, "B11", "need_choice_selected"):
+                    assert node == "clarify_wait"
+                    pending = NeedChoice.open("t1", "nv001", "turn", datetime.now(UTC) + timedelta(hours=24))
+                    states.check_transition(
+                        {**view, "need_choice": pending.model_dump(mode="json")}, frm, to, step=step, event=event,
+                        fields={"need_choice": pending.model_copy(update={"selected": "info"}).model_dump(mode="json")},
+                    )
+                    with pytest.raises(states.IllegalTransition):
+                        states.check_transition(view, frm, to, step=step, event=event)
                     continue
                 assert is_allowed(view, frm, to, rediagnose_on_new_slot=True), (node, frm, to)
                 needs_flag.add((frm, to))

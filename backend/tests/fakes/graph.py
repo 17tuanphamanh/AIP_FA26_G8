@@ -1082,7 +1082,8 @@ class GraphHarness:
     enable_proactive_diagnosis: bool = True  # ablation RQ3 (B6)
     enable_it_help: bool = True  # D-76: cờ ENABLE_IT_HELP (B3, B20)
     enable_kb_followup: bool = True  # D-78: cờ ENABLE_KB_FOLLOWUP (B19)
-    enable_query_rewrite: bool = False  # D-80: cờ ENABLE_QUERY_REWRITE (B9) — test riêng bật
+    enable_query_rewrite: bool = False
+    enable_requester_choice: bool = False  # D-80: cờ ENABLE_QUERY_REWRITE (B9) — test riêng bật
     grounding_gate_actions: bool = False  # Phase 4 S0-P11: ablation B9 cho nhánh hành động
     max_recover_attempts: int = 3
     # Hạn cho cả lượt (9.0): mặc định = Settings (100 s / 2 s) — test FakeClock tua quá hạn trong một lượt sẽ ra E2
@@ -1164,6 +1165,7 @@ class GraphHarness:
             security_events=self.security_events, enable_proactive_diagnosis=self.enable_proactive_diagnosis,
             enable_it_help=self.enable_it_help, enable_kb_followup=self.enable_kb_followup,
             enable_query_rewrite=self.enable_query_rewrite,
+            enable_requester_choice=self.enable_requester_choice,
             grounding_gate_actions=self.grounding_gate_actions, approvers=self.approvers,
             approver_users=self.approver_users, dedup=self.dedup or get_dedup(),
             risk_reviews=self.risk_reviews if self.risk_review else None,

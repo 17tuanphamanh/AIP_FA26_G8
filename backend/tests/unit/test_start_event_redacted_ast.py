@@ -227,9 +227,31 @@ def check_call(tree: ast.Module, fn: Fn, outer: list[Fn], call: ast.Call) -> tup
             continue
         if key.value == REVIEW_KEY and _is_hit_form(tree, value, REVIEW_FUNC, REVIEW_MODULE):
             continue
+        if key.value == "actor_id" and _is_principal_actor(tree, fn, value):
+            continue
         used = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
         (free if used and used <= clean else bad).append(key.value)
     return free, bad
+
+
+def _is_principal_actor(tree: ast.Module, fn: Fn, value: ast.expr) -> bool:
+    """Requester consent actor_id may ONLY be the authenticated Principal.user_id, not a body field."""
+    imports = {(n.module, a.name) for n in tree.body if isinstance(n, ast.ImportFrom)
+               for a in n.names if a.asname is None}
+    if not {("app.auth.models", "Principal"), ("app.auth.deps", "require"), ("fastapi", "Depends")} <= imports:
+        return False
+    if not (isinstance(value, ast.Attribute) and value.attr == "user_id" and isinstance(value.value, ast.Name)):
+        return False
+    name = value.value.id
+    bindings, other = _bindings(fn)
+    if name in bindings or name in other:
+        return False
+    for arg in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs):
+        if arg.arg != name or arg.annotation is None:
+            continue
+        ann = ast.unparse(arg.annotation)
+        return ann.startswith("Annotated[Principal, Depends(require(")
+    return False
 
 
 def _is_hit_form(tree: ast.Module, value: ast.expr, func: str, module: str = HIT_MODULE) -> bool:
@@ -490,3 +512,18 @@ def test_d104_review_chi_nhan_verified_payload(head: str, value: str, bad: list[
     tree = ast.parse(f"from app.graph.late_event import start_event\n{head}\nasync def f(r, row, body, p, now, ok):\n"
                      f'    await start_event(r, "t", "S", {{"kind": "review_verified", "review": {value}}})\n')  # fmt: skip
     assert [b for _, (_, b) in scan(tree).items()] == [bad]
+
+def test_consent_actor_must_be_authenticated_principal_not_body() -> None:
+    source = """
+from fastapi import Depends
+from typing import Annotated
+from app.auth.models import Principal
+from app.auth.deps import require
+async def message(p: Annotated[Principal, Depends(require("ticket:message"))], body):
+    await start_event(r, "t", "S", {"kind": "user_reply", "actor_id": p.user_id})
+"""
+    assert list(scan(ast.parse(source)).values()) == [([], [])]
+    assert list(scan(ast.parse(source.replace("p.user_id", "body.user_id"))).values()) == [([], ["actor_id"])]
+    assert list(scan(ast.parse(source.replace('Annotated[Principal, Depends(require("ticket:message"))]', "str"))).values()) == [
+        ([], ["actor_id"])
+    ]

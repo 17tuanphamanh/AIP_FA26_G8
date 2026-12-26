@@ -40,11 +40,13 @@ from app.core.turn_budget import TurnBudgetExceeded
 from app.domain.exit_codes import ExitCode
 from app.domain.messages import combine_triage, last_question, user_msg
 from app.domain.personal_account import personal_account_mentioned
+from app.domain.requester_choice import read_need_choice
 from app.domain.reverse_action import reverse_action_kind
 from app.domain.slots import audit_dropped, sanitize_slots
-from app.domain.states import S_CLARIFYING, S_ESCALATED, S_SCREENING
+from app.domain.states import S_CLARIFYING, S_ESCALATED, S_RETRIEVING, S_SCREENING
 from app.domain.target import requester_id_of, target_check
 from app.graph import effects
+from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
 from app.graph.tracing import NodeFn
@@ -74,6 +76,22 @@ def make(deps: NodeDeps) -> NodeFn:
                 exit_code=ExitCode.E4.value, escalation_reason_detail="clarify_timeout",
             )  # fmt: skip
         text = deps.privacy.redact_text(raw).text  # P3: từ đây chỉ dùng bản ĐÃ CHE
+        if state.get("need_choice") is not None:
+            pending = read_need_choice(state["need_choice"])
+            selected = pending.choose(
+                text, ticket_id=state["ticket_id"], actor_id=ev.get("actor_id"), now=current_run().clock.now(),
+            ) if pending is not None and ev.get("kind") == "user_reply" else None
+            if pending is None or selected is None:
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B11", event="need_choice_invalid",
+                    exit_code=ExitCode.E4.value, escalation_reason_detail="clarification_exhausted", need_choice=None,
+                )  # fmt: skip
+            return await goto(
+                state, S_RETRIEVING, next_node="b10_route", step="B11", event="need_choice_selected",
+                need_choice=pending.model_copy(update={"selected": selected}).model_dump(mode="json"),
+                audit_detail={"selected_mode": selected},
+                conversation=[user_msg("Hướng dẫn" if selected == "info" else "Thực hiện")],
+            )  # fmt: skip
         if state.get("triage") == "waiting":  # Q1: trả lời câu hỏi phân loại → về B2 với câu ghép (không LLM ở đây)
             combined, trimmed = combine_triage(str(state["redacted_request"]), text)
             return await goto(
