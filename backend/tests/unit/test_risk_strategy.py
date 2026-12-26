@@ -468,7 +468,12 @@ def test_runtime_guarded_allow_uncalibrated_or_kb_gap_still_waits() -> None:
 def test_runtime_other_contracts_unchanged() -> None:
     assert isinstance(decide_runtime("full_auto", None, None, calibrator=None, thresholds=T, kb_gap=False), FullAutoBypass)
     assert _runtime("rule_only", NONE, None) == _decide("rule_only", NONE, None)
-    bad: Any = "khong_ton_tai"
-    for s, v, est in ((bad, NONE, _est(0.05)), ("hybrid", None, _est(0.05)), ("hybrid", NONE, None), ("hybrid", NONE, _est(1.2))):
+    bad: Any = "khong_ton_tai"  # chủ ý kiểm dữ liệu sai từ runtime, ngoài kiểu Strategy
+    with pytest.raises(ValueError):
+        decide_runtime(bad, NONE, _est(0.05), calibrator=CAL, thresholds=T, kb_gap=False)
+    cases: list[tuple[Strategy, RuleVerdict | None, RiskEstimate | None]] = [
+        ("hybrid", None, _est(0.05)), ("hybrid", NONE, None), ("hybrid", NONE, _est(1.2)),
+    ]  # fmt: skip
+    for s, v, est in cases:
         with pytest.raises(ValueError):
             decide_runtime(s, v, est, calibrator=CAL, thresholds=T, kb_gap=False)

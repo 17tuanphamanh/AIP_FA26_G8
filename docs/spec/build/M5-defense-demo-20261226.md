@@ -1,10 +1,24 @@
 # M5 · Bộ demo cho buổi bảo vệ AITHA (26/12/2026)
 
+> **Trạng thái 26/12/2026.** Nội dung bên dưới giữ nguyên theo lúc viết. Sau đó mục B2 đã được xử lý ở B17: ca từng chờ L1 phải đọc lại dữ kiện mà luật dùng và `cert_status`, đúng cùng hành động, rồi mới được ghi. Các chỗ ghi "B2 chờ nhóm" bên dưới đã cũ. R-D vẫn chờ nhóm. Nhánh chưa gộp vào `main`, chưa triển khai; kết quả test bên dưới có trước lần cập nhật tài liệu này.
+
 Chỉ áp dụng cho nhánh `m5-rework-20261224`. D-104/R0 được Tuấn Anh duyệt để làm trên nhánh này, còn chờ nhóm rà soát và chưa áp dụng cho `main` (`decisions.md`). Tài liệu này chỉ thêm test, script và hướng dẫn. Không đổi runtime, schema hay `config/policy.json`, không nối nguồn bằng chứng và không xử lý mục B2 đang chờ nhóm.
 
 **Trạng thái: đã chạy xanh 33/33 test chọn lọc** (29 unit + 4 E2E cô lập). Các bảng dưới ghi điều kiện kiểm tra; kết quả quan sát được là assertion đã đạt, không phải log thô của hệ thống thật.
 
 ## Chạy
+
+**Dành cho máy của thành viên nhóm:** mở thư mục gốc của repo đã checkout nhánh `m5-rework-20261224`,
+tạo môi trường Python theo [hướng dẫn phát triển](../../PHAT-TRIEN.md), rồi chạy nhóm unit đã chọn. Script hỗ trợ chỉ định
+venv khác mặc định; ví dụ sau là cách cấu hình để chạy trên repo clone, chưa xác nhận trên mọi hệ điều hành.
+
+```bash
+uv sync --locked
+M5_DEMO_VENV="$PWD/.venv" bash scripts/m5_defense_demo.sh unit
+```
+
+Nhóm unit này dùng ScriptedLLM, không cần Docker. Hướng dẫn e2e dưới đây là cấu hình Colima test riêng trên máy dùng để
+nghiệm thu, không dùng Docker mặc định hoặc DB đang có. Nếu chạy toàn bộ backend unit, cần tokenizer bge-m3 cục bộ (repo có lệnh `make tokenizer` để tải phần tokenizer, không tải trọng số); xem thêm [hướng dẫn phát triển](../../PHAT-TRIEN.md).
 
 ```zsh
 cd ~/Documents/AIP_FA26_G8-m5-rework

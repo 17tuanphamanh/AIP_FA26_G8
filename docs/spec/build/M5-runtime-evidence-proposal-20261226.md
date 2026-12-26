@@ -1,5 +1,7 @@
 # AITHA M5 — phương án hoàn thiện runtime và xác minh dữ kiện
 
+> **Trạng thái 26/12/2026: vẫn là đề xuất, chưa chốt.** Một phần đã có trên nhánh: B17 nay đọc lại dữ kiện mà luật dùng và `cert_status` cho cả ca đã chờ L1, và kiểm cùng hành động. Vì vậy các câu bên dưới nói B17 chỉ đọc lại khi `via_approval` đã cũ. Bước này không xác nhận lại nguồn bằng chứng của L1. Vẫn chưa có nguồn bằng chứng thật (`risk_evidence=None`), cờ mặc định tắt, R-D chưa chốt.
+
 **26/12/2026 · [Đề xuất, chưa chốt] · Dành cho nhóm rà soát**
 
 Nhánh đề xuất: `m5-rework-20261224`. Không thay đổi code, policy, bảng, migration, trạng thái, mã thoát hay dữ liệu thật theo tài liệu này. Cần nhóm thống nhất các câu hỏi cuối tài liệu trước khi mở phase triển khai.

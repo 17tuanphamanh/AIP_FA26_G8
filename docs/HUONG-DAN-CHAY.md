@@ -1,5 +1,7 @@
 # Hướng dẫn chạy hệ thống — AI Agent IT Service Desk L1
 
+> **Trạng thái 26/12/2026.** Hướng dẫn này dành cho nhánh `main`. `main` đã có thay đổi code chạy sau bản nộp `v1.2-nop-1511` (gồm D-103). Nhánh `m5-rework-20261224` là đề xuất chưa gộp, chưa phải bản được nhóm chốt để chấm; cách chạy demo riêng ở [M5-defense-demo](spec/build/M5-defense-demo-20261226.md). Các sơ đồ kiến trúc bên dưới là sơ đồ lịch sử, theo bản nộp.
+
 > Hướng dẫn đã được chạy thử từ đầu ngày 26/10/2026, và Quân chạy lại theo đúng file ngày 28/10/2026 trên máy Windows + WSL2 (chưa gắn 2 model của nhóm, dùng LLM giả): đạt, các chỗ lệch đã sửa vào file. Dấu ❗ là lời dặn quan trọng cho người chạy.
 > **Cập nhật cho bản nộp `main`:** bản chạy là `main` (mục 2); thêm khoá bắt buộc `USERNAME_HMAC_KEY` (mục 3 — thiếu thì worker không lên); kho tài liệu 34 bài (mục 5.3); `CHAT_MODEL` cho LLM thật (mục 9.1). Các bước khác giữ như bản đã chạy thử 26–28/10. Bản `main` đã chạy trên máy demo của nhóm.
 > Sơ đồ kiến trúc: [`docs/kien-truc/kien-truc-gon.svg`](kien-truc/kien-truc-gon.svg) (gọn) · [`docs/kien-truc/kien-truc-8-tang.svg`](kien-truc/kien-truc-8-tang.svg) (đầy đủ).
@@ -99,7 +101,7 @@ Repo là repo riêng tư trên GitHub: `https://github.com/17tuanphamanh/AIP_FA2
 - **Cách chính:** nhóm thêm tài khoản GitHub của thầy/cô làm **collaborator**. Sau khi chấp nhận lời mời (qua email hoặc trang thông báo GitHub), clone theo mục 2.2.
 - **Dự phòng:** tải **file zip của nhánh `main`** (nút *Code → Download ZIP* trên trang repo, hoặc file zip nhóm gửi kèm), giải nén rồi làm tiếp từ mục 3 bên trong thư mục giải nén.
 
-Bản dùng để chạy và chấm là nhánh **`main`**: code chạy giống hệt bản nộp (tag `v1.2-nop-1511`, mã nguồn gửi thầy 15/11/2026). Tag **`v1.0-freeze`** (29/10) là **bản đo** — mọi số RQ trong báo cáo đo trên tag này; chỉ dùng tag khi chạy lại đánh giá (mục 11). Hai bản khác nhau ở đâu: [PHAT-TRIEN.md](PHAT-TRIEN.md#bản-nộp-và-bản-đo) mục "Bản nộp và bản đo".
+Bản dùng để chạy theo hướng dẫn này là nhánh **`main`**: bản nộp cộng các thay đổi sau hạn, có đổi code chạy. Muốn đúng mã nguồn gửi thầy 15/11/2026 thì dùng tag `v1.2-nop-1511` trên môi trường demo cô lập mới (không xoá DB đang dùng). Tag **`v1.0-freeze`** (29/10) là **bản đo** — mọi số RQ trong báo cáo đo trên tag này; chỉ dùng tag khi chạy lại đánh giá (mục 11). Hai bản khác nhau ở đâu: [PHAT-TRIEN.md](PHAT-TRIEN.md#bản-nộp-và-bản-đo) mục "Bản nộp và bản đo".
 
 ### 2.2. Clone
 
@@ -140,7 +142,7 @@ git checkout main
 ```
 
 - Chỉ chạy, **không commit gì**.
-- Muốn chạy lại số đo của báo cáo: `git checkout v1.0-freeze` (Git báo `detached HEAD` là bình thường) rồi làm từ mục 3 trên **DB xoá sạch** (`docker compose down -v`, mục 10) — DB của `main` có migration mới hơn tag.
+- Muốn chạy lại số đo của báo cáo: `git checkout v1.0-freeze` (Git báo `detached HEAD` là bình thường) rồi làm từ mục 3 trong **môi trường demo mới, cô lập**; giữ nguyên DB của bản khác vì migration có thể không tương thích (mục 5.1).
 
 ---
 
@@ -289,13 +291,9 @@ make models
 
 ### 5.1. Dựng stack
 
-> ❗ **Máy đã từng chạy hệ thống này** (bản cũ, nhánh khác, hay một bản clone khác) thì **xoá sạch dữ liệu cũ trước**. Tên dự án compose cố định là `servicedesk`, nên bản clone mới vẫn dùng lại volume DB cũ (`servicedesk_pgdata`) — DB cũ có thể đã chạy migration mà bản này không có, làm `make up` dừng với lỗi `Can't locate revision` (mục 12.4).
+> ❗ **Nếu máy đã từng chạy AITHA**, đừng chạy nhánh/tag khác vào DB hiện có. Compose mặc định tên dự án `servicedesk`, nên clone mới có thể vẫn dùng chung volume `servicedesk_pgdata`. Migration của các bản có thể không tương thích.
 >
-> ```bash
-> docker compose down -v
-> ```
->
-> Lệnh này **xoá toàn bộ** ticket, lịch sử, OTP đã đặt và cache LLM trong DB cũ. Cần giữ cache của lượt đánh giá thì **xuất trước** (mục 11.3, lệnh 1). Máy chưa từng chạy thì bỏ qua bước này.
+> Dùng máy/VM demo mới, hoặc môi trường Docker cô lập mà nhóm đã xác nhận không dùng chung volume, cổng và dữ liệu. Nếu chưa có môi trường riêng, dừng và hỏi nhóm trước khi chạy. **Không xoá volume hoặc DB đang dùng.**
 
 ```bash
 make up
@@ -547,7 +545,7 @@ Lệnh dưới đã chạy thử thành công trên `dev-tuananh` @ `1a0145f` ng
 
 **Nếu `quan.tm` đã bị khoá** (đăng nhập khi chưa đặt OTP, hoặc nhập sai OTP nhiều lần):
 
-- Cách chắc chắn gỡ được là **xoá sạch rồi dựng lại** (mục 10): `docker compose down -v` → `make up` → `make ingest` → đặt lại OTP theo các bước 1–5 ở trên. Mất khoảng 15 phút. Cách này đưa DB của backend và dữ liệu mock về ban đầu, nên trạng thái khoá cũng mất theo.
+- Nếu cần thử lại từ đầu, tạo môi trường demo cô lập mới theo mục 5.1, dựng stack, nạp KB và thiết lập OTP demo. Không xoá DB hay dữ liệu của môi trường đang dùng.
 - ❗ Xoá sạch sẽ mất **toàn bộ** ticket, lịch sử và cache trong DB — kể cả cache LLM của lượt đánh giá. Nếu đang chạy đánh giá, **xuất cache trước** (mục 11.3, lệnh 1). Chỉ dùng cách này khi không còn cách khác.
 - Nếu nhóm có lệnh mở khoá nhanh hơn sẽ bổ sung tại đây.
 
@@ -618,12 +616,11 @@ make up
 | Muốn | Lệnh | Dữ liệu |
 |---|---|---|
 | Dừng | `make down` | **Giữ** DB và KB (kể cả OTP đã đặt) |
-| Xoá sạch và dựng lại | `docker compose down -v` → `make up` → `make ingest` | **Xoá** DB và KB (volume `pgdata`, `qdrant`) — phải `make ingest` lại |
-| Xoá ca cũ, **giữ KB** (trước buổi demo) | `make db-moi-giu-kb` (chỉ in lệnh) → kiểm → `make db-moi-giu-kb ARGS=--chay` | **Xoá** DB (volume `servicedesk_pgdata`: ticket, hàng chờ L2, chi LLM, phiên, OTP); **giữ** Qdrant → ingest chỉ ghi bù DB, không embed lại (vài giây). Không dựng lại ml-service (tránh bẫy `MODELS_DIR`). Sau đó đặt OTP với `--user-id it_mgr01` (mục 8) |
+| Thử lại từ đầu | Dựng môi trường demo mới riêng (mục 5.1), rồi `make up` → `make ingest` | DB và KB riêng; giữ nguyên dữ liệu hiện có |
+| Demo cần dữ liệu mới | Dùng môi trường demo riêng đã được xác nhận. Không reset DB đang dùng | Không xoá ticket, ca chờ, lịch sử, phiên, OTP hay KB hiện có |
 | Đưa dữ liệu mock về ban đầu | `make seed` | Chỉ mock; tắt mọi lỗi đang bơm, xoá hộp thư SMS/email giả |
 
-> `docker compose down -v` cần `.env` có `LLM_BACKEND` và `ML_SERVICE_TOKEN` (compose đọc biến cả khi dừng).
-> Xoá sạch DB thì phải **đặt lại OTP** cho `quan.tm` (mục 8).
+> Chỉ thiết lập OTP cho DB demo mới theo mục 8; không đặt lại hoặc xoá dữ liệu trên DB đang dùng.
 
 ---
 
@@ -755,7 +752,7 @@ Cách tăng RAM cho Docker:
 |---|---|---|
 | `ML_SERVICE_TOKEN phai khai bao trong .env` hoặc `LLM_BACKEND phai khai bao trong .env` | `.env` thiếu biến bắt buộc | Thêm biến vào `.env` (mục 3) |
 | `CẢNH BÁO: không có .env` | Chưa tạo `.env` | `cp .env.example .env` (mục 3) |
-| `make up` dừng ở bước migration: `Can't locate revision identified by '00xx'` (`Makefile: … up] Error 255`) | Máy từng chạy hệ thống ở bản/nhánh khác; volume DB cũ `servicedesk_pgdata` đã có migration mà bản này không có | `docker compose down -v` rồi `make up` lại (mục 5.1). Lệnh xoá hết dữ liệu cũ — cần giữ cache đánh giá thì xuất trước (mục 11.3) |
+| `make up` dừng ở bước migration: `Can't locate revision identified by '00xx'` (`Makefile: … up] Error 255`) | Máy từng chạy hệ thống ở bản/nhánh khác; volume DB cũ `servicedesk_pgdata` đã có migration mà bản này không có | Dừng, giữ nguyên volume cũ; dùng môi trường demo mới cô lập theo mục 5.1. Không xoá dữ liệu đang dùng. |
 | `docker compose` không có, hoặc báo không nhận cờ `--wait` | Docker Compose quá cũ (v1) | Cài Docker Compose v2 trở lên (mục 1) |
 | `git clone` hỏi Username/Password, nhập mật khẩu báo `Authentication failed` | Repo riêng tư; GitHub không nhận mật khẩu cho git | Đăng nhập bằng `gh auth login` (mục 2.2) rồi clone lại |
 | `git clone` báo `Repository not found` dù đã đăng nhập | Tài khoản chưa chấp nhận lời mời collaborator | Chấp nhận lời mời (email / thông báo GitHub), rồi clone lại (mục 2.1) |
