@@ -404,6 +404,16 @@ Theo `build/phase4-thiet-ke-chi-tiet.md` mục 4.0 (D-34):
 4. Lỗi LLM ở `b10_need_type` → E2 (ca điểm thấp trước đây ra E3 — chấp nhận).
 5. Ba tầng chống bịa cho câu trả lời giữ nguyên.
 
+### Đề xuất phục hồi RAG — 26/12 (sau D-80)
+
+Phản hồi nhóm: “tràn RAM, tối ưu lại” chuyển L2, còn “máy chạy rất chậm” trả lời từ KB-GEN-001. Tái hiện có kiểm soát: một tài liệu không phù hợp vượt ngưỡng, B10 từ chối trả lời nên lần cũ không chạy B09. Chưa có audit trên máy nhóm để khẳng định đây là nguyên nhân thực tế.
+
+- Giữ Hybrid RAG, reranker, ngưỡng 0,6 và bộ lọc quyền; B09 v2 chuẩn hóa cách diễn đạt tương đương, không thêm nguyên nhân/cách làm.
+- Ở nhánh trả lời lượt đầu, khi B9 dưới ngưỡng **hoặc** B10 không có khối bằng chứng/có cờ `cannot_answer` với trích dẫn không sai, thử viết lại và truy hồi tối đa một lần. Bỏ qua truy vấn thực tế trùng hoặc cùng thứ tự anchor đạt ngưỡng trong cùng bản KB.
+- Đọc nguồn mới, yêu cầu model trả lời câu gốc, kiểm lại ngưỡng từng đoạn, trích dẫn, guard và hạn lượt. Không trả lời nếu vẫn thiếu căn cứ; không thử lại lỗi hệ thống, trích dẫn sai hoặc guard chặn. Lượt hỏi tiếp giữ đường E8 cũ khi B10 từ chối.
+- Không đổi B11–B17, M5, policy hay phân quyền. Cờ `ENABLE_QUERY_REWRITE=false` bỏ toàn bộ cơ chế viết lại. Chỉ đường phục hồi mới có thể thêm tối đa một lời gọi LLM nhanh, một truy hồi, một lần expand và một lời gọi trả lời; dùng chung hạn/chi phí hiện tại.
+- Audit ghi `rewrite_trigger`, `first_answer_attempt` nếu chuyển nguồn, không ghi chữ model; cập nhật nguồn/bản KB cùng kết cục mới. Kết quả giả lập kiểm tra logic, không phải đo chất lượng DeepSeek/BGE thật.
+
 ## 15. Nhật ký thay đổi của file
 
 | Ngày | Phiên bản | Thay đổi |

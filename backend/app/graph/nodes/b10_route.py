@@ -26,6 +26,9 @@ Q2 M1 (ĐP 09/11) — "báo lỗi VPN khi chứng chỉ còn hạn": sau `b10_ne
 grounding giữ nguyên (thiếu bằng chứng → E3). Câu mở đầu theo fact (`messages.symptom_intro`, CODE) ghép TRƯỚC câu trả lời; output
 guard chạy trên toàn tin. State `need_type="info"` (đã trả lời như info); audit giữ `need_type` của LLM + `symptom_to_info` (bool).
 
+Phục hồi RAG (26/12): nhánh trả lời lượt đầu được thử B09 tối đa một lần cả khi điểm đầu đạt ngưỡng nhưng B10 thiếu căn cứ.
+Không thử lại kiểm trích dẫn sai, guard chặn, lỗi hệ thống hay lượt hỏi tiếp; không đổi hành động, ngưỡng hoặc nội dung câu gốc.
+
 D-76 (ĐP chốt 09/11, bản demo lo-0811): intent chỉ-trả-lời (`it_help`) → KHÔNG gọi `b10_need_type`, ép `info` (audit `need_type="info"`,
 `answer_only=true`) → B9 → expand → `b10_answer` như mọi câu trả lời KB; thiếu căn cứ → E3 như cũ. Không bao giờ sang B11.
 
@@ -272,11 +275,28 @@ def make(deps: NodeDeps) -> NodeFn:
             chunks, kb_version, above, score = await _rewrite_retry(state, info, chunks, kb_version)
             if above:
                 fresh = {"retrieved": chunks, "retrieval_score": score, "kb_version": kb_version}
-        out = await _grounded(state, info, chunks, kb_version, above, symptom=symptom)
+        # Không lặp B09 nếu đã thử ở B9; lượt hỏi tiếp giữ hành vi D-100 (E8).
+        recover = above and not fresh and deps.enable_query_rewrite and not int(state.get("followup_round") or 0)
+        return await _finish_grounded(state, info, chunks, kb_version, above, symptom=symptom, recover=recover, fresh=fresh)
+
+    async def _finish_grounded(
+        state: Any, info: dict[str, Any], chunks: list[ChunkRef], kb_version: str, above: bool, *,
+        symptom: bool, recover: bool, fresh: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Nếu đã đổi nguồn, kể cả hết ngân sách thì bàn giao đúng bản KB vừa dùng."""
+        try:
+            out = await _grounded(state, info, chunks, kb_version, above, symptom=symptom, recover=recover)
+        except TurnBudgetExceeded:
+            if not fresh:
+                raise
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B10", event="turn_budget_exceeded", audit_detail=info,
+                exit_code=ExitCode.E2.value, escalation_reason_detail="turn_budget_exceeded", **fresh,
+            )  # fmt: skip
         return {**out, **fresh}
 
     async def _grounded(
-        state: Any, info: dict[str, Any], chunks: list[ChunkRef], kb_version: str, above: bool, *, symptom: bool
+        state: Any, info: dict[str, Any], chunks: list[ChunkRef], kb_version: str, above: bool, *, symptom: bool, recover: bool = False,
     ) -> dict[str, Any]:
         if not above:  # B9 (S0-P2): câu trả lời cần đoạn KB đạt ngưỡng — kiểm TRƯỚC expand/b10_answer
             # kb_version: cột audit_logs.kb_version như dòng B9 cũ ở B8 (soát NGHI-5)
@@ -298,6 +318,10 @@ def make(deps: NodeDeps) -> NodeFn:
         evidence = [b for b in evidence if b.text.strip() and b.tokens > 0]  # A-03: khối rỗng không phải căn cứ
         info["evidence_blocks"] = len(evidence)
         if not evidence:
+            if recover:
+                retry = await _recover_answer(state, info, chunks, kb_version, symptom=symptom, trigger="no_evidence")
+                if retry is not None:
+                    return retry
             return await _dead_end(state, info, step="B10", event="no_evidence")
         try:
             ans, meta = await deps.llm.complete(
@@ -329,6 +353,10 @@ def make(deps: NodeDeps) -> NodeFn:
         blank = not ans.answer_markdown.strip() and not cap_steps(ans.steps)[0]  # A-03: trích đúng mà không viết gì
         info["citation"] = check_citations(ans.citations, cannot_answer=ans.cannot_answer or blank, anchors=anchors)
         if info["citation"] == "no_grounding":  # Q-3g-1: LLM tự nhận không đủ căn cứ (hoặc câu trả lời rỗng)
+            if recover and ans.cannot_answer and set(ans.citations) <= anchors:
+                retry = await _recover_answer(state, info, chunks, kb_version, symptom=symptom, trigger="cannot_answer")
+                if retry is not None:
+                    return retry
             return await _dead_end(state, info, step="B10", event="cannot_answer")
         if info["citation"] == "invalid_citation":
             return await goto(
@@ -365,6 +393,30 @@ def make(deps: NodeDeps) -> NodeFn:
             need_type="info", answer_ref=ref, conversation=[answer_msg(body, ref, cited)],
         )  # fmt: skip
 
+    async def _recover_answer(
+        state: Any, info: dict[str, Any], chunks: list[ChunkRef], kb_version: str, *, symptom: bool, trigger: str,
+    ) -> dict[str, Any] | None:
+        """Chưa gửi tin/ghi kết cục: cho tìm căn cứ khác một lần, không ép mô hình đổi đáp án.
+        Cùng tập nguồn đã đạt ngưỡng, cùng bản KB và thứ tự thì không gọi lại model chỉ để đổi kết quả.
+        """
+        info["rewrite_trigger"] = trigger
+        first = {"grounding": info["grounding"], "evidence_blocks": info["evidence_blocks"], "citation": info["citation"]}
+        found, version, above, score = await _rewrite_retry(state, info, chunks, kb_version)
+        if not above:
+            return None
+        floor = deps.constants.RETRIEVAL_THRESHOLD
+        anchors = [c.chunk_id for c in found if c.score >= floor]
+        if version == kb_version and anchors == [c.chunk_id for c in chunks]:
+            info["grounding"] = first["grounding"]
+            info["rewrite_same_anchors"] = True
+            return None
+        info["first_answer_attempt"] = first
+        # Không để lại thông tin kiểm trích dẫn/điểm/khối của lần đầu như thể thuộc lần thứ hai.
+        info.pop("below_threshold_dropped", None)
+        info.update(evidence_blocks=None, trimmed_evidence=None, citation=None, prompt=None)
+        fresh = {"retrieved": found, "retrieval_score": score, "kb_version": version}
+        return await _finish_grounded(state, info, found, version, above, symptom=symptom, recover=False, fresh=fresh)
+
     async def _rewrite_retry(
         state: Any, info: dict[str, Any], chunks: list[ChunkRef], kb_version: str
     ) -> tuple[list[ChunkRef], str, bool, float | None]:
@@ -385,8 +437,12 @@ def make(deps: NodeDeps) -> NodeFn:
         rewritten = out.query.strip()
         if not rewritten or rewritten.casefold() == original.strip().casefold():
             return chunks, kb_version, False, None
+        intent, slots = state.get("intent"), state.get("slots") or {}
+        q = build_query(rewritten, intent, slots, query_slots=deps.query_slots)
+        original_query = build_query(original, intent, slots, query_slots=deps.query_slots)
+        if q.text.casefold() == original_query.text.casefold():
+            return chunks, kb_version, False, None
         rec["changed"] = True
-        q = build_query(rewritten, state.get("intent"), state.get("slots") or {}, query_slots=deps.query_slots)
         try:
             res = await deps.rag.retrieve(q, state["requester_context"])
         except RetrievalSystemError as exc:

@@ -6,7 +6,7 @@ lam sao giai phong" → E3, bản có dấu → trả lời; "mình muốn hỏi
 ty trên laptop?" → trả lời.
 
 Hợp đồng:
-- Chỉ nhánh TRẢ LỜI (info / it_help) khi sắp ra E3 vì dưới ngưỡng; cờ tắt → E3 ngay, 0 lời gọi viết lại (như trước).
+- Chỉ nhánh TRẢ LỜI (info / it_help) khi dưới ngưỡng hoặc lượt đầu thiếu căn cứ; cờ tắt → E3 ngay, 0 lời gọi viết lại.
 - Câu viết lại chỉ dùng để truy hồi; `b10_answer` vẫn nhận câu gốc đã che; ngưỡng không đổi.
 - Lỗi LLM / RAG khi viết lại, câu viết lại trùng câu gốc, hoặc vẫn dưới ngưỡng → E3 `no_grounding` như trước (KHÔNG thành E2).
 - Nhánh hành động không bao giờ gọi viết lại. Audit chỉ điểm/cờ, không chữ.
@@ -156,3 +156,151 @@ async def test_d80_action_branch_never_rewrites() -> None:
     out = await _node(h, _state(intent="vpn", redacted_request="vpn ko vao dc"))
     assert out["next"] == "b11_slots"
     assert rag.retrieve_calls == [] and not gw.llm.calls_for("b09_rewrite_query")
+
+
+# 26/12: top-1 vượt ngưỡng nhưng không đủ căn cứ trả lời, cần truy hồi lại một lần.
+WRONG = _ref(3, 0.85)
+MISS = Reply({"answer_markdown": "", "citations": [], "steps": [], "cannot_answer": True})
+
+
+def _wrong_state(**over: Any) -> dict[str, Any]:
+    return _state(retrieved=[WRONG, _ref(1, 0.59)], retrieval_score=WRONG.score, **over)
+
+
+class AnchorRag(FakeRag):
+    async def expand_for_answer(
+        self, chunks: list[ChunkRef], ctx: RequesterContext, *, kb_version: str, max_tokens: int | None = None,
+    ) -> list[EvidenceBlock]:
+        self.expand_calls.append((chunks, ctx))
+        return [
+            EvidenceBlock(anchor_chunk_id=c.chunk_id, doc_id=c.doc_id, title=c.title, heading_path=c.heading_path,
+                          score=c.score, text="Nội dung hướng dẫn", tokens=20)
+            for c in chunks
+        ]
+
+
+async def test_recover_when_wrong_top_hit_passes_threshold() -> None:
+    h, gw, rag = _env(rag=AnchorRag(result=_result(HIGH)), b09_rewrite_query=[Reply({"query": REWRITTEN})],
+                      b10_answer=[MISS, _answer()])
+    out = await _node(h, _wrong_state())
+    assert out["status"] == S_CONFIRMING
+    assert out["retrieved"] == HIGH and out["retrieval_score"] == HIGH[0].score
+    assert [x[0] for x in rag.expand_calls] == [[WRONG], HIGH]
+    assert len(rag.retrieve_calls) == 1
+    assert len(gw.llm.calls_for("b09_rewrite_query")) == 1
+    assert [c.variables["question"] for c in gw.llm.calls_for("b10_answer")] == [INFORMAL, INFORMAL]
+    assert len(h.notifier.sent) == 1
+    row = _b9_row(h)["detail"]
+    assert row["rewrite_trigger"] == "cannot_answer" and row["first_answer_attempt"]["citation"] == "no_grounding"
+    assert row["citation"] == "ok" and row["cited"] == [HIGH[0].chunk_id]
+
+
+async def test_recover_when_second_answer_is_still_unavailable() -> None:
+    h, gw, rag = _env(rag=AnchorRag(result=_result(HIGH)), b09_rewrite_query=[Reply({"query": REWRITTEN})],
+                      b10_answer=[MISS, MISS])
+    out = await _node(h, _wrong_state())
+    assert (out["status"], out["exit_code"]) == (S_ESCALATED, "E3")
+    assert out["retrieved"] == HIGH and len(rag.retrieve_calls) == 1
+    assert len(gw.llm.calls_for("b10_answer")) == 2 and not h.notifier.sent
+
+
+async def test_recover_same_anchors_does_not_call_answer_again() -> None:
+    h, gw, rag = _env(rag=AnchorRag(result=_result([WRONG])), b09_rewrite_query=[Reply({"query": REWRITTEN})],
+                      b10_answer=[MISS])
+    out = await _node(h, _wrong_state())
+    assert out["exit_code"] == "E3" and "retrieved" not in out
+    assert len(rag.retrieve_calls) == 1 and len(gw.llm.calls_for("b10_answer")) == 1
+    assert _b9_row(h)["detail"]["rewrite_same_anchors"] is True and not h.notifier.sent
+
+
+async def test_recover_low_score_never_uses_low_evidence() -> None:
+    h, gw, rag = _env(rag=AnchorRag(result=_result(LOW)), b09_rewrite_query=[Reply({"query": REWRITTEN})],
+                      b10_answer=[MISS])
+    out = await _node(h, _wrong_state())
+    assert out["exit_code"] == "E3" and "retrieved" not in out
+    assert len(rag.expand_calls) == 1 and len(gw.llm.calls_for("b10_answer")) == 1
+    assert not h.notifier.sent
+
+
+async def test_retry_when_initial_low_then_model_abstains_never_rewrites_twice() -> None:
+    h, gw, rag = _env(rag=AnchorRag(result=_result(HIGH)), b09_rewrite_query=[Reply({"query": REWRITTEN})],
+                      b10_answer=[MISS])
+    out = await _node(h)
+    assert out["exit_code"] == "E3" and len(rag.retrieve_calls) == 1
+    assert len(gw.llm.calls_for("b09_rewrite_query")) == 1 and not h.notifier.sent
+
+
+@pytest.mark.parametrize("followup,enabled,code", [(1, True, "E8"), (0, False, "E3")])
+async def test_recover_preserves_followup_and_flag(followup: int, enabled: bool, code: str) -> None:
+    h, gw, rag = _env(enabled=enabled, rag=AnchorRag(result=_result(HIGH)), b10_answer=[MISS])
+    out = await _node(h, _wrong_state(followup_round=followup))
+    assert out["exit_code"] == code and not rag.retrieve_calls and not gw.llm.calls_for("b09_rewrite_query")
+
+
+async def test_recover_never_retries_invalid_citation() -> None:
+    h, gw, rag = _env(rag=AnchorRag(result=_result(HIGH)), b10_answer=[_answer()])
+    out = await _node(h, _wrong_state())
+    assert out["escalation_reason_detail"] == "invalid_citation" and not rag.retrieve_calls
+    assert not gw.llm.calls_for("b09_rewrite_query") and not h.notifier.sent
+
+
+async def test_recover_effective_query_unchanged_after_slots_skips_retrieve() -> None:
+    h, gw, rag = _env(b09_rewrite_query=[Reply({"query": INFORMAL + " 809"})], b10_answer=[MISS])
+    out = await _node(h, _wrong_state(slots={"error_code": "809"}))
+    assert out["exit_code"] == "E3" and not rag.retrieve_calls
+    assert len(gw.llm.calls_for("b10_answer")) == 1
+
+
+async def test_recover_abstention_with_unknown_citation_does_not_retry() -> None:
+    bad = Reply({"answer_markdown": "", "citations": ["invalid-unseen-anchor"], "steps": [], "cannot_answer": True})
+    h, gw, rag = _env(b10_answer=[bad])
+    out = await _node(h, _wrong_state())
+    assert out["exit_code"] == "E3" and not rag.retrieve_calls and not gw.llm.calls_for("b09_rewrite_query")
+
+
+class EmptyFirstRag(AnchorRag):
+    async def expand_for_answer(
+        self, chunks: list[ChunkRef], ctx: RequesterContext, *, kb_version: str, max_tokens: int | None = None,
+    ) -> list[EvidenceBlock]:
+        if not self.expand_calls:
+            self.expand_calls.append((chunks, ctx))
+            return []
+        return await super().expand_for_answer(chunks, ctx, kb_version=kb_version, max_tokens=max_tokens)
+
+
+async def test_recover_empty_first_expansion() -> None:
+    h, gw, rag = _env(rag=EmptyFirstRag(result=_result(HIGH)), b09_rewrite_query=[Reply({"query": REWRITTEN})],
+                      b10_answer=[_answer()])
+    out = await _node(h, _wrong_state())
+    assert out["status"] == S_CONFIRMING and len(rag.expand_calls) == 2
+    assert len(gw.llm.calls_for("b10_answer")) == 1
+    assert _b9_row(h)["detail"]["rewrite_trigger"] == "no_evidence"
+
+
+class SecondExpandBudget(AnchorRag):
+    async def expand_for_answer(
+        self, chunks: list[ChunkRef], ctx: RequesterContext, *, kb_version: str, max_tokens: int | None = None,
+    ) -> list[EvidenceBlock]:
+        from app.core.turn_budget import TurnBudgetExceeded
+        if self.expand_calls:
+            raise TurnBudgetExceeded("test second expand")
+        return await super().expand_for_answer(chunks, ctx, kb_version=kb_version, max_tokens=max_tokens)
+
+
+async def test_recover_budget_after_alias_change_preserves_fresh_sources() -> None:
+    version = "b" * 64
+    result = _result(HIGH).model_copy(update={"kb_version": version})
+    h, _gw, _rag = _env(rag=SecondExpandBudget(result=result), b09_rewrite_query=[Reply({"query": REWRITTEN})],
+                       b10_answer=[MISS])
+    out = await _node(h, _wrong_state())
+    assert out["exit_code"] == "E2" and out["escalation_reason_detail"] == "turn_budget_exceeded"
+    assert out["retrieved"] == HIGH and out["kb_version"] == version and not h.notifier.sent
+
+
+async def test_second_answer_with_invalid_citation_is_blocked() -> None:
+    bad = Reply({"answer_markdown": "Một câu trả lời.", "citations": [WRONG.chunk_id], "steps": [], "cannot_answer": False})
+    h, gw, rag = _env(rag=AnchorRag(result=_result(HIGH)), b09_rewrite_query=[Reply({"query": REWRITTEN})],
+                      b10_answer=[MISS, bad])
+    out = await _node(h, _wrong_state())
+    assert out["escalation_reason_detail"] == "invalid_citation" and not h.notifier.sent
+    assert len(rag.retrieve_calls) == 1 and len(gw.llm.calls_for("b10_answer")) == 2
