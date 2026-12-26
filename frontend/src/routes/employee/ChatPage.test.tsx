@@ -325,16 +325,15 @@ describe("t76: nút gợi ý nhanh (B4EmpHome) — điền câu mẫu + focus ô
 // ------------------------------------------------------------------------------------------------ t121, t123 (N-PROTO)
 
 /** Mở /chat/:id với GET ticket trả `respond()`; trả hàm gỡ. Ghi console.error để bắt cảnh báo "not valid as a React child". */
-function mountTicket(respond: () => Response) {
+function mountTicket(respond: () => Response, queryClient = new QueryClient(), ticketId = ID) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => (url === `/api/tickets/${ID}` ? respond() : json(404, { detail: "not_found" }))),
+    vi.fn(async (url: string) => (url === `/api/tickets/${ticketId}` ? respond() : json(404, { detail: "not_found" }))),
   );
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-  const queryClient = new QueryClient();
   const rendered = render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[`/chat/${ID}`]}>
+      <MemoryRouter initialEntries={[`/chat/${ticketId}`]}>
         <Routes>
           <Route path="/chat/:ticketId" element={<ChatRoute />} />
         </Routes>
@@ -344,6 +343,7 @@ function mountTicket(respond: () => Response) {
   const reactChildErrors = () => consoleError.mock.calls.filter((args) => args.some((a) => String(a).includes("React child")));
   return {
     client: queryClient,
+    unmount: rendered.unmount,
     reactChildErrors,
     done: () => {
       rendered.unmount();
@@ -667,4 +667,47 @@ describe("GET definitive refusal vs retryable read error after an authorized con
       }
     } finally { page.done(); }
   });
+});
+
+it("definitive denial persists through 503 and remount; only valid GET for same ticket restores fresh controls", async () => {
+  const old = "Nội dung cũ phải ẩn";
+  const fresh = "Nội dung mới đã được phép xem";
+  let status = 200;
+  let answer = old;
+  const respond = () => status === 200
+    ? json(200, view({ status: "S_CONFIRMING", waiting_for: "confirm", conversation: [{ role: "assistant", kind: "answer", text: answer }] }))
+    : json(status, { detail: "not_found" });
+  let page = mountTicket(respond);
+  const client = page.client;
+  const refetch = () => client.refetchQueries({ queryKey: ["ticket", ID], exact: true });
+  try {
+    await screen.findByText(old);
+    status = 403; await refetch();
+    await screen.findByRole("heading", { name: "Bạn không còn quyền xem yêu cầu này." });
+    status = 503; await refetch();
+    await screen.findByRole("heading", { name: "Bạn không còn quyền xem yêu cầu này." });
+    expect(screen.queryByText(old)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Đã ổn" })).toBeNull();
+    page.unmount();
+    page = mountTicket(respond, client);
+    await screen.findByRole("heading", { name: "Bạn không còn quyền xem yêu cầu này." });
+    expect(screen.queryByText(old)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Đã ổn" })).toBeNull();
+    answer = fresh; status = 200; await refetch();
+    await screen.findByText(fresh);
+    expect(screen.queryByText(old)).toBeNull();
+    expect(screen.getByRole("button", { name: "Đã ổn" })).toBeTruthy();
+  } finally { page.done(); }
+});
+
+it("denial marker cannot block a different ticket identity", async () => {
+  const other = "ticket-new";
+  let page = mountTicket(() => json(403, { detail: "forbidden" }));
+  const client = page.client;
+  try {
+    await screen.findByRole("heading", { name: "Bạn không còn quyền xem yêu cầu này." });
+    page.unmount();
+    page = mountTicket(() => json(200, view({ ticket_id: other, conversation: [{ role: "assistant", kind: "question", text: "Câu mới được phép đọc" }] })), client, other);
+    await screen.findByText("Câu mới được phép đọc");
+  } finally { page.done(); }
 });

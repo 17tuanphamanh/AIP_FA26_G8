@@ -268,3 +268,39 @@ it.each([401, 403, 404, 410, 503])("list refetch %s hides stale titles only for 
     await waitFor(() => expect(titles()).toEqual(["Phiên riêng", "Yêu cầu đã đọc"]));
   }
 });
+
+it("list denial persists through 503 and remount, successful authoritative GET recovers", async () => {
+  sessionTickets.add("session-only", "Tiêu đề phiên riêng", []);
+  let status = 200;
+  let title = "Tiêu đề API cũ";
+  stubFetch(() => status === 200 ? json(200, { items: [item({ ticket_id: "old", request_text: title })] }) : json(status, { detail: "not_found" }));
+  let page = mount(AN);
+  const client = page.client;
+  const refetch = () => client.refetchQueries({ queryKey: ["tickets", "mine", AN.user_id], exact: true });
+  try {
+    await waitFor(() => expect(titles()).toEqual(["Tiêu đề phiên riêng", "Tiêu đề API cũ"]));
+    status = 403; await refetch();
+    await screen.findByText("Không thể xem danh sách yêu cầu.");
+    status = 503; await refetch();
+    expect(titles()).toEqual([]);
+    page.unmount();
+    page = mount(AN, client);
+    await screen.findByText("Không thể xem danh sách yêu cầu.");
+    expect(titles()).toEqual([]);
+    status = 200; title = "Tiêu đề API mới"; await refetch();
+    await waitFor(() => expect(titles()).toEqual(["Tiêu đề phiên riêng", "Tiêu đề API mới"]));
+    expect(screen.queryByText("Tiêu đề API cũ")).toBeNull();
+  } finally { page.unmount(); client.clear(); }
+});
+
+it("denial on one account does not block a different account's successful read", async () => {
+  let status = 403;
+  stubFetch(() => status === 403 ? json(403, { detail: "forbidden" }) : json(200, { items: [item({ ticket_id: "binh", request_text: "Yêu cầu của Bình" })] }));
+  const page = mount(AN);
+  try {
+    await screen.findByText("Không thể xem danh sách yêu cầu.");
+    status = 200;
+    page.rerenderAs(BINH);
+    await waitFor(() => expect(titles()).toEqual(["Yêu cầu của Bình"]));
+  } finally { page.unmount(); page.client.clear(); }
+});

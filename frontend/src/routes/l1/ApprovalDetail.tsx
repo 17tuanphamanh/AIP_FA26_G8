@@ -1,9 +1,10 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { approvalQuery, decideApproval, inboxQuery, INBOX_REFRESH_MS } from "../../api/approvals.ts";
+import { decideApproval, getApproval, inboxQuery, INBOX_REFRESH_MS } from "../../api/approvals.ts";
 import { withBusyRetry } from "../../api/tickets.ts";
 import { ApiError, errorMessage } from "../../api/errors.ts";
+import { useReadAccess } from "../../api/readAccess.ts";
 import { serverNow } from "../../api/serverClock.ts";
 import type { ApprovalListItem, ApprovalViewP4, DecisionIn, ReasonCode } from "../../api/types.ts";
 import { hasPerm, ROLE_LABEL } from "../../auth/permissions.ts";
@@ -74,17 +75,22 @@ function Blocked({ text }: { text: string }) {
 }
 
 function ApprovalDetail({ id }: { id: string }) {
+  const me = useMe();
+  const key = ["approvals", "view", id, me.user_id] as const;
+  const access = useReadAccess(key, (error) => isPlanChanged(error) || [401, 403, 404, 410].includes(error.status));
   const query = useQuery({
-    ...approvalQuery(id),
-    refetchInterval: (q) => q.state.error instanceof ApiError && [401, 403, 404, 409].includes(q.state.error.status)
+    queryKey: key,
+    queryFn: ({ signal }) => access.read(() => getApproval(id), signal), retry: false,
+    refetchInterval: (q) => access.denied() || (q.state.error instanceof ApiError && [401, 403, 404, 409, 410].includes(q.state.error.status))
       ? false : q.state.data?.status === "pending" ? INBOX_REFRESH_MS : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
   // Hash lệch → KHÔNG hiện bản nào, kể cả bản đã tải trước đó (fail-closed, G4-13).
-  if (isPlanChanged(query.error)) return <Blocked text={PLAN_CHANGED_TEXT} />;
-  if (query.error instanceof ApiError && [401, 403, 404].includes(query.error.status)) return <Blocked text={VIEW_NOT_FOUND_TEXT} />;
+  const readError = access.denial ?? query.error;
+  if (isPlanChanged(readError)) return <Blocked text={PLAN_CHANGED_TEXT} />;
+  if (readError instanceof ApiError && [401, 403, 404, 410].includes(readError.status)) return <Blocked text={VIEW_NOT_FOUND_TEXT} />;
   if (query.data) return <Detail view={query.data} />;
   if (query.isPending) return <p className="px-12 py-10 text-ink-2 motion-safe:animate-pulse max-lg:px-4 max-lg:py-6">Đang tải phiếu…</p>;
   return (

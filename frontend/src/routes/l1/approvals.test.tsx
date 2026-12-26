@@ -2219,3 +2219,27 @@ describe("t234: B4 — bảng 'Dữ kiện đã kiểm' dùng nhãn mục 3; kho
     expect(screen.queryByRole("button", { name: SHOW_RAW_TEXT })).toBeNull(); // tên riêng, không trùng nút bảng hành động
   });
 });
+
+it.each([403, 409])("approval definitive %s remains blocked through a transient 503 and only fresh GET restores it", async (definitive) => {
+  let status = 200;
+  let hash = viewOf("audit").action_plan_hash;
+  stubFetch((_method, url) => url === "/api/approvals/audit"
+    ? status === 200 ? json(200, viewOf("audit", { action_plan_hash: hash }))
+      : json(status, { detail: status === 409 ? "plan_changed" : "forbidden" })
+    : url.startsWith("/api/approvals?") ? inbox([listItem("audit")]) : undefined);
+  renderAt("/approvals/audit");
+  const client = clients.at(-1)!;
+  const refresh = () => client.refetchQueries({ queryKey: ["approvals", "view", "audit"] });
+  const blocked = definitive === 409 ? PLAN_CHANGED_TEXT : VIEW_NOT_FOUND_TEXT;
+  await screen.findByTestId("action-hash");
+  expect(screen.getByRole("button", { name: /^Đồng ý/ })).toBeTruthy();
+  status = definitive; await refresh();
+  await screen.findByRole("heading", { name: blocked });
+  status = 503; await refresh();
+  await screen.findByRole("heading", { name: blocked });
+  expect(screen.queryByTestId("action-hash")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Đồng ý/ })).toBeNull();
+  status = 200; hash = "b".repeat(64); await refresh();
+  await waitFor(() => expect(screen.getByTestId("action-hash").textContent).toBe(hash));
+  expect(screen.getByRole("button", { name: /^Đồng ý/ })).toBeTruthy();
+});

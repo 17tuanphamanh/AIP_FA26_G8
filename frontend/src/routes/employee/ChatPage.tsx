@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ApiError, PURGED_TEXT, errorMessage, isPurged } from "../../api/errors.ts";
+import { useReadAccess } from "../../api/readAccess.ts";
 import {
   confirmBody,
   confirmTicket,
@@ -82,23 +83,25 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   const queryClient = useQueryClient();
   const auth = useContext(AuthContext);
   const userId = auth?.state.status === "signedIn" ? auth.state.me.user_id : undefined;
-  const queryKey = useMemo(() => ["ticket", ticketId], [ticketId]);
+  const queryKey = useMemo(() => userId ? ["ticket", ticketId, userId] : ["ticket", ticketId], [ticketId, userId]);
+  const access = useReadAccess(queryKey, stopOn);
   const settlingRef = useRef(false);
   const streamPhaseRef = useRef<StreamPhase>("off"); // SSE đang sống → polling chỉ còn là lưới an toàn thưa
   const query = useQuery({
     queryKey,
-    queryFn: () => getTicket(ticketId),
+    queryFn: ({ signal }) => access.read(() => getTicket(ticketId), signal),
     // 2 s đang xử lý · 10 s chờ người · dừng khi có final_state; 403/404 → dừng (không hỏi mãi một ticket không đọc được).
     // Vừa gửi xong (202) mà ticket chưa đổi bước → đang xử lý thật → 2 s, không theo `waiting_for` cũ.
     refetchInterval: (q) => {
-      if (stopOn(q.state.error)) return false;
+      if (access.denied() || stopOn(q.state.error)) return false;
       const delay = pollDelay(q.state.data);
       if (delay !== false && streamPhaseRef.current === "streaming") return POLL_STREAMING_MS;
       return delay !== false && settlingRef.current ? POLL_PROCESSING_MS : delay;
     },
     retry: false,
   });
-  const view = stopOn(query.error) ? undefined : query.data; // definitive denial/purge must not render cached conversation or old controls
+  const readError = access.denial ?? query.error;
+  const view = access.denial || stopOn(query.error) ? undefined : query.data; // refusal survives transient rereads and remounts
   // Đồng hồ chờ duyệt hết hạn → tải lại ticket NGAY một lần (ApprovalClock gọi đúng một lần mỗi hạn); kết luận theo ticket.
   // Ghi lại hạn đã quá → ô nhập đổi "Đang chuyển kỹ thuật viên" tới khi ticket tải lại đổi bước / đổi hạn (ĐP soát 23d0f6a #5).
   const [expiredDeadline, setExpiredDeadline] = useState<string | null>(null);
@@ -230,7 +233,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   if (query.isPending) {
     return <p className="px-12 py-10 text-ink-2 motion-safe:animate-pulse max-lg:px-4 max-lg:py-6">Đang tải yêu cầu…</p>;
   }
-  if (!view && isPurged(query.error)) {
+  if (!view && isPurged(readError)) {
     // M2 bn-a: ticket đã kết thúc, hội thoại đã dọn theo hạn giữ (410) — câu trung tính, không phải lỗi, không hỏi lại.
     return (
       <section className="px-12 py-10 max-lg:px-4 max-lg:py-6">
@@ -242,7 +245,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
     );
   }
   if (!view) {
-    const e = query.error;
+    const e = readError;
     return (
       <section className="px-12 py-10 max-lg:px-4 max-lg:py-6">
         <h1 className="text-heading">

@@ -19,6 +19,7 @@
 - `GET /api/tickets`: hai trường tùy chọn trên từng mục. Chỉ danh sách giới hạn ticket gốc của người đang đăng nhập: một truy vấn danh sách và một truy vấn theo lô lấy trạng thái của những gốc đã được phép đọc cùng con trực tiếp cùng chủ. Không đọc checkpoint từng ticket, không trả dossier/note/actor/secret. Danh sách không tự suy ra quyền thao tác. UI cũ bỏ qua trường bổ sung; UI mới có fallback hữu hạn cho thân cũ.
 - Nhãn hiển thị được gom trong `domain/ticket_display.py` và `frontend/.../employee/status.ts`. Chỉ dữ kiện xác thực từ DB/checkpoint quyết định nhãn; không gọi LLM.
 - Nếu phần đọc chi tiết IT bị lỗi tạm thời, vẫn trả projection giai đoạn/kết quả đã lưu, `handling=null` chứ không dựng lời nhắn IT. Ca có hàng xử lý mở tiếp tục cập nhật theo nhịp chậm; nếu chưa có hàng xử lý, projection null, không nói IT đang chờ, chỉ thử lại nhanh trong hai phút đầu. Kết quả đã đóng không tạo yêu cầu xử lý lại.
+- Đọc hội thoại, danh sách và phiếu duyệt có dấu chặn theo khóa dữ liệu/người dùng sau lỗi quyền/xóa dứt khoát (phiếu duyệt cả khi hash đã đổi). Lỗi mạng hoặc 5xx tiếp theo không mở lại dữ liệu/nút thao tác đã bị chặn, kể cả khi đổi màn hình rồi quay lại. Chỉ GET hợp lệ mới thay dữ liệu và bỏ dấu chặn; đăng xuất dọn cache.
 - SSE và GET chi tiết có nghĩa mạnh hơn danh sách (kiểm checkpoint thực tế), còn danh sách sử dụng hàng turn đang mở; không mở quyền thực hiện dựa trên nhãn.
 
 ## Cách kiểm thử

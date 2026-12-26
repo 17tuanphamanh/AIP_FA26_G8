@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { NavLink, useMatch, useNavigate } from "react-router";
-import { hideTicket, myTicketsQuery, MY_TICKETS_KEY } from "../api/tickets.ts";
+import { hideTicket, listMyTickets, myTicketsQuery, MY_TICKETS_KEY } from "../api/tickets.ts";
 import { ApiError } from "../api/errors.ts";
+import { useReadAccess } from "../api/readAccess.ts";
 import type { Me, TicketListItem } from "../api/types.ts";
 import fptLogoUrl from "../assets/fpt-university-logo.png";
 import logoUrl from "../assets/logo.svg";
@@ -61,12 +62,18 @@ function RecentTickets({ me }: { me: Me }) {
   const [failed, setFailed] = useState(0); // >0 = đang hiện câu lỗi (đổi số để hẹn giờ lại mỗi lần lỗi)
   const listQuery = myTicketsQuery(me.user_id);
   const allowed = hasPerm(me, "ticket:read:own");
-  const recent = useQuery({ ...listQuery, enabled: allowed });
-  // After a successful list read, a definitive refusal/purge hides stale results and session titles.
+  const definitive = (error: ApiError) => [401, 403].includes(error.status) ||
+    (queryClient.getQueryData(listQuery.queryKey) !== undefined && [404, 410].includes(error.status));
+  const access = useReadAccess(listQuery.queryKey, definitive);
+  const recent = useQuery({
+    ...listQuery, enabled: allowed,
+    queryFn: ({ signal }) => access.read(() => listMyTickets(), signal),
+    refetchInterval: (q) => access.denied() ? false : typeof listQuery.refetchInterval === "function"
+      ? listQuery.refetchInterval(q) : listQuery.refetchInterval,
+  });
+  // Definitive refusal is sticky: later transient errors never revive cached results or session titles.
   // A legacy first load with missing route still has the existing local-only fallback.
-  const denied = !allowed || (recent.error instanceof ApiError && (
-    [401, 403].includes(recent.error.status) || (recent.data !== undefined && [404, 410].includes(recent.error.status))
-  ));
+  const denied = !allowed || !!access.denial || (recent.error instanceof ApiError && definitive(recent.error));
   const tickets = denied ? [] : recentTickets(session, recent.data ?? [], hidden);
   const sessionIds = session.map((t) => t.ticket_id).join("|");
   const previousIds = useRef(sessionIds);
