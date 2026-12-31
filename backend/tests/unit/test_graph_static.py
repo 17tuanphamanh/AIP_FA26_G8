@@ -152,6 +152,22 @@ def test_every_entry_to_exit_pair_passes_is_allowed() -> None:
             for to, _, step, event in calls:
                 assert forbidden_rule(view, frm, to, step=step, event=event) is None or (
                     frm, to) in {(states.S_PENDING_APPROVAL, states.S_EXECUTING)}, (node, frm, to)
+                if event in {"strict_fact_read_requested", "strict_fact_read_deferred"}:
+                    initial = event == "strict_fact_read_requested"
+                    assert node == ("b10_route" if initial else "b11_slots")
+                    before = {**view, "strict_transaction_required": True,
+                              "strict_fact_read_phase": None if initial else "pending"}
+                    fields = {"strict_fact_read_phase": "pending" if initial else "checked"}
+                    if frm == to == states.S_RETRIEVING:
+                        states.check_transition(before, frm, to, step=step, event=event, fields=fields)
+                        with pytest.raises(states.IllegalTransition):
+                            states.check_transition(before, frm, to, step=step, event=event)
+                        with pytest.raises(states.IllegalTransition):
+                            states.check_transition({**before, "intended_action": {}}, frm, to, step=step, event=event, fields=fields)
+                    else:
+                        with pytest.raises(states.IllegalTransition):
+                            states.check_transition(before, frm, to, step=step, event=event, fields=fields)
+                    continue
                 if is_allowed(view, frm, to):
                     continue
                 if (frm, to) in states.DENY_ONLY:  # D-104 R3A: chỉ B12, chỉ khi luật cấm quyết định
@@ -185,6 +201,17 @@ def test_every_entry_to_exit_pair_passes_is_allowed() -> None:
                     with pytest.raises(states.IllegalTransition):
                         states.check_transition(before, frm, to, step=step, event=event,
                                                 fields={**fields, "risk": {"decided_by": "llm", "policy_decision": "allow"}})
+                    continue
+                if (frm, to, step, event) == (states.S_CLARIFYING, states.S_CONFIRMING, "B11", "strict_unlock_not_needed"):
+                    assert node == "b11_slots"
+                    fields = {"strict_transaction_required": True, "intent": "account", "slots": {"action": "unlock_account", "account_type": "ad"},
+                              "requester_context": {"user_id": "nv001"}, "facts": {"target_account_locked": False}, "need_type": "info",
+                              "intended_action": None, "action_consent": None}
+                    states.check_transition(view, frm, to, step=step, event=event, fields=fields)
+                    with pytest.raises(states.IllegalTransition):
+                        states.check_transition(view, frm, to, step=step, event=event, fields={**fields, "facts": {"target_account_locked": True}})
+                    with pytest.raises(states.IllegalTransition):
+                        states.check_transition(view, frm, to, step=step, event=event)
                     continue
                 if (frm, to, step, event) == (states.S_CLARIFYING, states.S_REJECTED, "B11", "requester_confirmation_closed"):
                     assert node == "clarify_wait"  # chi tiết từng ca: `test_requester_stop_needs_the_exact_receipt`

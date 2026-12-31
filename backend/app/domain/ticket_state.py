@@ -150,6 +150,14 @@ class TicketState(TypedDict, total=False):
     need_type: Literal["info", "action"] | None
     need_choice: dict[str, Any] | None  # typed NeedChoice, serialized JSON; only B10/clarify_wait write.
     requester_confirm_required: bool  # snapshot gate for this ticket; cannot turn off while waiting
+    strict_transaction_required: bool  # sticky strict mode; no downgrade mid-ticket
+    strict_mode_selected: Literal["info", "action"] | None
+    strict_mode_receipt: dict[str, Any] | None  # authenticated selected NeedChoice or original direct request proof
+    strict_multi_choice: dict[str, Any] | None  # exact one-of-two original redacted scope selection, never consent
+    strict_approval_inquiry: dict[str, Any] | None  # bound own-ticket read, never consent
+    strict_fact_read_phase: Literal["pending", "checked"] | None  # one-shot B10 → B11 read-only verification
+    smart_scope_options: dict[str, Any] | None  # B11 verified own choices, never consent
+    smart_scope_selected: dict[str, str] | None  # a selected candidate, reverified before preview
     action_consent: dict[str, Any] | None  # typed ActionConsent, separate from IT approval
     consent_stop: Literal["cancelled", "expired", "invalid"] | None
     answer_ref: str | None  # B10 (3g): ref do `notify_user` trả cho câu trả lời — phase3 3.1

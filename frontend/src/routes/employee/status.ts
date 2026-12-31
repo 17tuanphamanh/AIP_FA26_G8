@@ -3,7 +3,7 @@
 // kết thúc đổi theo bảng từ ngữ ĐP 26/10 23:10 (NGU-1: "Đã giải quyết", "Đã chuyển kỹ thuật viên", "Chờ IT duyệt", "Bị từ chối").
 import type { DisplayStatus } from "../../api/contracts-tam.ts";
 import type { HandlingView, RequesterStop, TicketView } from "../../api/types.ts";
-import type { Message } from "../../components/messages.ts";
+import { normalizeConversation, parseRequesterChoice, type Message } from "../../components/messages.ts";
 import { ownEntry } from "../../lib/lookup.ts";
 
 export const STATUS_LABEL: Readonly<Record<string, string>> = {
@@ -183,6 +183,17 @@ export function statusTone(view: Pick<TicketView, "final_state" | "waiting_for" 
 
 export const POLL_PROCESSING_MS = 2_000;
 export const POLL_WAITING_MS = 10_000;
+export const POLL_REQUESTER_CHOICE_MS = 2_500;
+
+/** Chỉ tăng nhịp đọc cùng ticket đang có nút quyết định của người gửi, để tab khác không giữ CTA cũ.
+ * Các câu hỏi văn bản thường, duyệt IT, ticket đã đóng và route khác giữ nhịp hiện có. */
+export function requesterWaitChoice(view: TicketView | undefined): boolean {
+  if (!view || view.final_state) return false;
+  if (view.waiting_for === "confirm") return true; // xác nhận kết quả B19
+  if (view.waiting_for !== "clarify") return false;
+  const latest = normalizeConversation(view.conversation).at(-1);
+  return latest?.role === "assistant" && latest.kind === "question" && parseRequesterChoice(latest.text, latest.origin) !== null;
+}
 
 /** Nhịp polling [Chốt P10 §3.1]: 2 s khi đang xử lý, 10 s khi chờ người (`waiting_for ≠ null`), dừng khi kết quả cuối đã ghi xong và IT không còn xử lý. */
 export function pollDelay(

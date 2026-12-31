@@ -51,7 +51,11 @@ from app.domain.messages import (
     rejection_msg,
     target_phrase,
 )
-from app.domain.requester_choice import CONSENT_STOP_NOTE, ActionConsent
+from app.domain.requester_choice import (
+    CONSENT_STOP_NOTE,
+    ActionConsent,
+    StrictActionConsent,
+)
 from app.domain.risk_review import (
     NewReview,
     ReviewBinding,
@@ -71,7 +75,13 @@ from app.graph import effects
 from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
-from app.graph.requester_consent import consent_matches, consent_required
+from app.graph.requester_consent import (
+    consent_matches,
+    consent_required,
+    strict_active,
+    strict_consent_matches,
+    strict_operation,
+)
 from app.graph.review_source import (
     MAX_DOSSIERS,
     Reading,
@@ -85,7 +95,7 @@ from app.graph.review_source import (
 from app.graph.tracing import NodeFn
 from app.risk.context import build_ctx
 from app.risk.estimator import MAX_EVIDENCE, RiskEstimate, evidence_for_estimator
-from app.risk.models import RiskContext
+from app.risk.models import RiskContext, RuleVerdict
 from app.risk.policy_engine import evaluate
 from app.risk.strategy import (
     RUNTIME_SELECTABLE,
@@ -160,7 +170,9 @@ def make(deps: NodeDeps) -> NodeFn:
             return (evaluate(action, ctx) if needs_rules(strategy) else None), ctx, hours_mode
 
         verdict, ctx, hours_mode = await read_rule()
-        if (state.get("action_consent") is not None and not consent_matches(state, action, ctx, verdict)
+        strict = strict_active(state, enabled=deps.strict_requester_transactions)
+        matches_consent = strict_consent_matches if strict else consent_matches
+        if (state.get("action_consent") is not None and not matches_consent(state, action, ctx, verdict)
                 and (verdict is None or verdict.decision != "deny")):
             # The target, facts, current rule, policy, time window or receipt changed. No automatic or substitute approval.
             return await goto(
@@ -261,7 +273,19 @@ def make(deps: NodeDeps) -> NodeFn:
                 "prompt_id": est.prompt_id, "prompt_version": est.prompt_version, "model": est.model,
                 "calibrator_version": cal_version, "p_method": est.p_method,
             }  # fmt: skip
-        if (decision.route == "AUTO" and consent_required(state, action, enabled=deps.enable_requester_choice)
+        if strict and decision.route in {"AUTO", "HITL"} and consent_required(state, action, enabled=True):
+            expected = "AUTO" if verdict is not None and verdict.decision == "allow" else "HITL"
+            if (decision.route != expected or verdict is None or not verdict.matched
+                    or verdict.decision not in {"allow", "approval_required"}):
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B12", event="requester_confirmation_invalid",
+                    exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
+                    escalation_note=CONSENT_STOP_NOTE, consent_stop="invalid",
+                    audit_detail={"strict_transaction": True, "consent": "route_changed", "write_calls": 0},
+                )  # fmt: skip
+            if not strict_consent_matches(state, action, ctx, verdict):
+                return await _ask_requester(state, action, ctx, decision, detail, strict=True, verdict=verdict)
+        elif (decision.route == "AUTO" and consent_required(state, action, enabled=deps.enable_requester_choice)
                 and not consent_matches(state, action, ctx, verdict)):
             return await _ask_requester(state, action, ctx, decision, detail)
         if decision.route == "AUTO":  # `decide_runtime` bảo đảm: chỉ luật `allow`; cấm F1 (`domain/states.py`) là lớp sau
@@ -291,22 +315,29 @@ def make(deps: NodeDeps) -> NodeFn:
 
     async def _ask_requester(
         state: Any, action: Action, ctx: RiskContext, decision: RiskDecision, detail: dict[str, Any],
+        *, strict: bool = False, verdict: RuleVerdict | None = None,
     ) -> dict[str, Any]:
-        preview = action_preview(action)
-        if preview is None or decision.decided_by != "rule" or decision.policy_decision != "allow" or not decision.matched_rule_id:
+        preview = action_preview(action, strict=strict)
+        allowed_decisions = {"allow", "approval_required"} if strict else {"allow"}
+        run = current_run()
+        operation = strict_operation(state, action, ctx, verdict, revision=run.turn_id) if strict else None
+        if (preview is None or decision.decided_by != "rule" or decision.policy_decision not in allowed_decisions
+                or not decision.matched_rule_id or (strict and operation is None)):
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B12", event="requester_confirmation_invalid",
                 exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
                 escalation_note=CONSENT_STOP_NOTE, audit_detail={"consent": "invalid_preview", "write_calls": 0},
             )  # fmt: skip
-        run = current_run()
         deadline = run.clock.now() + timedelta(hours=deps.constants.CLARIFY_TIMEOUT_HOURS)
-        receipt = ActionConsent.open(
+        receipt = (StrictActionConsent.for_operation(
+            operation=operation, expires_at=deadline,
+            within_business_hours=ctx.within_business_hours, target_is_other=ctx.target_is_other,
+        ) if operation is not None else ActionConsent.open(
             ticket_id=state["ticket_id"], requester_id=ctx.requester.user_id, turn_id=run.turn_id,
             expires_at=deadline, action_hash=hash_action(action), policy_hash=policy_sha256(),
             rule_id=decision.matched_rule_id, within_business_hours=ctx.within_business_hours,
             target_is_other=ctx.target_is_other,
-        )  # fmt: skip
+        ))  # fmt: skip
         text = receipt.prompt(preview)
         if deps.output_guard.violation(text) is not None:
             return await goto(
@@ -325,7 +356,9 @@ def make(deps: NodeDeps) -> NodeFn:
         return await goto(
             state, S_CLARIFYING, next_node="clarify_wait", step="B12", event="requester_confirmation_asked",
             risk=decision, action_consent=receipt.model_dump(mode="json"), requester_confirm_required=True,
-            audit_detail={**detail, "consent": "awaiting", "action_hash": receipt.action_hash},
+            **({"strict_transaction_required": True} if strict else {}),
+            audit_detail={**detail, "consent": "awaiting", "action_hash": receipt.action_hash,
+                          **({"strict_transaction": True} if strict else {})},
             conversation=[{**question_msg(text, ref), "origin": "action_consent"}],
         )  # fmt: skip
 

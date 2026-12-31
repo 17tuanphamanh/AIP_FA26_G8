@@ -26,10 +26,14 @@ Thứ tự (lời giao DỪNG 2, C5):
 Mọi nhánh E: `goto(S_ESCALATED, next_node="b20_audit", step="B15", event=<reason>, …)`, `escalation_reason_detail` là hằng.
 """
 
+import asyncio
 from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
+from pydantic import ValidationError
+
+from app.core.errors import DomainError
 from app.core.hashing import hash_action
 from app.core.turn_budget import TurnBudgetExceeded
 from app.domain.action import TARGET_USER_INTENTS, Action
@@ -52,15 +56,30 @@ from app.domain.messages import (
     factor_reason_labels,
     target_phrase,
 )
+from app.domain.requester_choice import CONSENT_STOP_NOTE
 from app.domain.states import S_ESCALATED, S_PENDING_APPROVAL
 from app.graph import effects
 from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
+from app.graph.nodes.b17_execute import (
+    fact_recheck_calls,
+    fresh_facts,
+    same_recheck_target,
+    watched_action_facts,
+)
 from app.graph.ports import ApprovalRow
+from app.graph.requester_consent import (
+    strict_access_record_matches,
+    strict_active,
+    strict_consent_matches,
+)
 from app.graph.tracing import NodeFn
+from app.risk.context import build_ctx
+from app.risk.policy_engine import evaluate
+from app.tools.diagnosis import vpn
 from app.tools.models import AdUser
-from app.tools.specs import APPROVER_STEP
+from app.tools.specs import APPROVER_STEP, CONSENT_RECHECK_STEP
 
 # Kiểm thử 18/11: phiếu do đánh giá rủi ro (không luật) — nêu tối đa 2 yếu tố trong vế "vì …" của tin chờ duyệt.
 PENDING_REASON_MAX = 2
@@ -125,6 +144,59 @@ def make(deps: NodeDeps) -> NodeFn:
             audit_detail=detail, **update,
         )  # fmt: skip
 
+    async def strict_recheck(state: Any, action: Action, requester: RequesterContext) -> bool:
+        """Strict only: fresh requester/beneficiary/target facts before an IT approval."""
+        if not same_recheck_target(state, action, requester):
+            return False
+        run = current_run()
+        hours = await deps.hours_mode.mode()
+        ctx = build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=hours)
+        verdict = evaluate(action, ctx)
+        if verdict.decision != "approval_required" or not strict_consent_matches(state, action, ctx, verdict):
+            return False
+        people = list(dict.fromkeys([requester.user_id, action.requested_for]))
+        fact_calls = fact_recheck_calls(state, requester.user_id)
+        if not fact_calls:
+            return False
+        calls = [("ad_get_user", {"user_id": uid}) for uid in people] + fact_calls
+        results = await asyncio.gather(*(
+            deps.directory.call(name, args, caller_step=CONSENT_RECHECK_STEP) for name, args in calls
+        ), return_exceptions=True)
+        if any(isinstance(result, BaseException) for result in results):
+            return False
+        for uid, result in zip(people, results[:len(people)], strict=True):
+            data, err, _ = result
+            if (err is not None or data is None or data.employment_status in {"disabled", "terminated"}
+                    or getattr(getattr(data, "account", None), "enabled", True) is False):
+                return False
+            if uid == requester.user_id:
+                try:
+                    if RequesterContext.from_ad(data, requester.captured_at) != requester:
+                        return False
+                except (DomainError, ValidationError):
+                    return False
+        reread_results = results[len(people):]
+        if any(r.error is not None for r in reread_results) or not strict_access_record_matches(action, reread_results, selected=state.get("smart_scope_selected"), now=current_run().clock.now()):
+            return False
+        reread = fresh_facts(state, reread_results, requester.user_id)
+        if not watched_action_facts() & set(reread):
+            return False
+        refreshable = set(action.facts) & vpn.DEVICE_FACTS if state.get("intent") == "vpn" else set(action.facts)
+        keys = set(reread) | refreshable
+        if any(k not in reread or k not in action.facts or type(reread[k]) is not type(action.facts[k])
+               or reread[k] != action.facts[k] for k in keys):
+            return False
+        latest_hours = await deps.hours_mode.mode()
+        latest_ctx = build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=latest_hours)
+        return strict_consent_matches(state, action, latest_ctx, evaluate(action, latest_ctx))
+
+    async def strict_stop(state: Any) -> dict[str, Any]:
+        return await goto(
+            state, S_ESCALATED, next_node="b20_audit", step="B15", event="requester_confirmation_stale",
+            exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed", escalation_note=CONSENT_STOP_NOTE,
+            consent_stop="invalid", audit_detail={"strict_transaction": True, "consent": "stale", "approval_calls": 0},
+        )  # fmt: skip
+
     async def b15_prepare_approval(state: Any) -> dict[str, Any]:
         run = current_run()
         action = Action.model_validate(state["intended_action"])  # thiếu = bug → E9
@@ -143,9 +215,20 @@ def make(deps: NodeDeps) -> NodeFn:
                 escalation_reason_detail="approval_target_unverified",
             )  # fmt: skip
         roster = deps.approvers[state["intent"]]  # thiếu = cấu hình lệch mà open_approvers bỏ sót → KeyError → E9
+        strict = strict_active(state, enabled=deps.strict_requester_transactions)
         existing = await effects.peek(state, "approval_create", step="B15")  # [2] P9
         if existing is not None:
+            if strict and not await strict_recheck(state, action, requester):
+                await deps.approvals.close(existing, "rejected", run.clock.now(),
+                                           note="Yêu cầu xác nhận đã hết hiệu lực; không thực hiện.")
+                return await strict_stop(state)
             return await queued(state, action, roster, existing, None)
+        if strict:
+            hours = await deps.hours_mode.mode()
+            ctx = build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=hours)
+            verdict = evaluate(action, ctx)
+            if verdict.decision != "approval_required" or not strict_consent_matches(state, action, ctx, verdict):
+                return await strict_stop(state)
         if not deps.approver_users.available:  # [3] Q-4b-5 — trước mọi lời tra và mọi ensure
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B15", event="approver_sync_unavailable",
@@ -178,6 +261,8 @@ def make(deps: NodeDeps) -> NodeFn:
                 audit_detail={"stage": "choose", "rejected_candidates": _rejected(choice.rejected)},
                 exit_code=ExitCode.E5.value, escalation_reason_detail="no_valid_approver",
             )  # fmt: skip
+        if strict and not await strict_recheck(state, action, requester):
+            return await strict_stop(state)
         deadline = run.clock.now() + timedelta(minutes=deps.approval_sla_minutes)  # P12: SLA hiệu lực (wiring tính)
         approval_id = await effects.once(
             state, "approval_create", deps.approvals.create, state["ticket_id"], choice.approver.user_id, deadline,

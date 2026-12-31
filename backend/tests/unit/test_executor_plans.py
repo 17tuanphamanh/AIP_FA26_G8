@@ -291,8 +291,11 @@ def test_h24_q37_step_labels_declared() -> None:
     chỉ `{"B17"}`."""
     assert RECHECK_STEP == "B17_RECHECK"
     # Phase 4 4b P3: + `B15_APPROVER` (B15 tra người duyệt + chuỗi quản lý) — vẫn không có `B17`
-    assert REGISTRY["ad_get_user"].allowed_steps == {"B1", "B11", "B17_RECHECK", "B15_APPROVER"}
+    assert REGISTRY["ad_get_user"].allowed_steps == {"B1", "B11", "B17_RECHECK", "B15_APPROVER", "B15_CONSENT_RECHECK"}
+    # Strict approval recheck is read-only, never authorizes a write.
+    assert all(spec.kind == "read" for spec in REGISTRY.values() if "B15_CONSENT_RECHECK" in spec.allowed_steps)
     reads = [s for s in REGISTRY.values() if s.kind == "read"]
+    assert not [s.name for s in reads if any(step.startswith("B10") for step in s.allowed_steps)]
     assert len(reads) >= 13 and not [s.name for s in reads if "B17" in s.allowed_steps]
     for tool in VPN_WRITES:
         assert REGISTRY[tool].kind == "write" and REGISTRY[tool].allowed_steps == {"B17"}

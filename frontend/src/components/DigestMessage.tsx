@@ -19,6 +19,7 @@ import { AVATAR_CLASS, AVATAR_INDENT } from "./avatar.ts";
 import { type Digest, parseRequesterChoice } from "./messages.ts";
 import { RejectionText } from "./RejectionText.tsx";
 import { RequesterChoiceButtons } from "./RequesterChoice.tsx";
+import { ConfirmationPreview } from "./ConfirmationPreview.tsx";
 import { SafeMarkdown } from "./SafeMarkdown.tsx";
 
 // B4EmpDigest — tin tổng hợp của yêu cầu nhiều ý (D-31, P1 §8.2): MỘT tin mỗi lượt, mỗi ý một khối "Ý n – …", MỘT nút
@@ -168,7 +169,7 @@ function DigestBlock({ item, active, sending, draft, error, onChange, newRequest
       {!item.text.trim() ? null : item.kind === "rejection" ? (
         <RejectionText text={item.text} fallback={<SafeMarkdown text={item.text} />} />
       ) : choice ? (
-        <p className="whitespace-pre-line wrap-anywhere">{choice.lead}</p>
+        item.step === "B12" ? <ConfirmationPreview lead={choice.lead} /> : <p className="whitespace-pre-line wrap-anywhere">{choice.lead}</p>
       ) : (
         <SafeMarkdown text={item.text} />
       )}

@@ -89,6 +89,7 @@ export function parseDigest(raw: unknown, ticketId: string): void {
 export function parseTicketView(body: unknown, requestedId: string): TicketView {
   if (!isRecord(body) || body.ticket_id !== requestedId) throw badBody();
   parseChildrenProgress(body.children_progress, requestedId);
+  if (body.strict_can_withdraw !== undefined && typeof body.strict_can_withdraw !== "boolean") throw badBody();
   if (body.settled !== undefined && body.settled !== null && typeof body.settled !== "boolean") throw badBody();
   if (body.display_status !== undefined && !strOrNull(body.display_status)) throw badBody();
   if (Array.isArray(body.conversation)) {

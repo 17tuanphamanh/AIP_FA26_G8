@@ -30,6 +30,7 @@ from app.graph.builder import build_graph, fake_nodes, real_nodes, with_risk_rev
 from app.graph.checkpoint import open_postgres_saver
 from app.graph.fakes import ApproverUsers, FakeScenario, NodeDeps
 from app.graph.lock import PgTicketLock
+from app.graph.ports import ToolCaller
 from app.graph.runner import Runner
 from app.graph.wiring import Runtime
 from app.llm import LlmPort
@@ -120,6 +121,8 @@ async def open_pg_runtime(
     approver_users: ApproverUsers | None = None,
     roster_in_ad: bool = True,
     risk_review: bool = False,
+    directory: ToolCaller | None = None,
+    enabled_intents: frozenset[str] = frozenset({"vpn"}),
 ) -> AsyncIterator[PgRuntime]:
     """`risk_review` (D-104 R2): `ENABLE_RISK_REVIEW` — đồ thị có `risk_review_wait`, kho `SqlRiskReviewStore`. `roster_in_ad` (4b): gộp người trong roster + chuỗi quản lý (seed.json, `ad_seed.ROSTER_CHAIN`) vào `ad` — như
     `GraphHarness`; không đè người test đã dựng."""
@@ -142,7 +145,7 @@ async def open_pg_runtime(
         notifier=notifier, approvals=approvals, executor=executor, txlog=SqlTxLog(engines.main, clock), deadlines=deadlines,
         constants=get_policy().constants, identity=SqlIdentityReads(engines.main),
         # 3f: B6 thật — VPN giả đọc mock_services/seed.json (tests/fakes/vpn.py)
-        directory=fake_directory(ad, clock, SeedVpn(clock).handlers()), alerts=AlertWriter(engines.main, clock),
+        directory=directory or fake_directory(ad, clock, SeedVpn(clock).handlers()), enabled_intents=enabled_intents, alerts=AlertWriter(engines.main, clock),
         lockout=LOCKOUT, tickets=ticket_store,
         escalations=SqlEscalationStore(engines.main), templates=get_escalation_templates(),
         ml=FakeMlService().client(clock), rag=rag or FakeRag(), llm=llm or make_gateway(clock=clock).client,
@@ -181,6 +184,8 @@ def pg_runtime_factory(
     rag: RagPort | None = None,
     audit: AuditWriter | None = None,
     roster_in_ad: bool = True,
+    directory: ToolCaller | None = None,
+    enabled_intents: frozenset[str] = frozenset({"vpn"}),
 ) -> Callable[..., AbstractAsyncContextManager[Runtime]]:
     """`create_app(runtime=…)` trên Postgres thật: store SQL, `AsyncPostgresSaver`, B1 đọc bảng
     `sessions` thật (phiên do route đăng nhập ghi), AD giả qua registry thật, người duyệt giả mặc định
@@ -191,6 +196,7 @@ def pg_runtime_factory(
         async with open_pg_runtime(
             rw_url, clock=clock, scenario=scenario, ad=ad, approver_id=approver_id,
             can_execute=can_execute, nodes=nodes, llm=llm, rag=rag, audit=audit, roster_in_ad=roster_in_ad,
+            directory=directory, enabled_intents=enabled_intents,
         ) as rt:  # fmt: skip
             yield Runtime(runner=rt.runner, deadlines=rt.deadlines, turns=rt.turns,
                           tickets=rt.tickets, approvals=rt.approvals)  # fmt: skip

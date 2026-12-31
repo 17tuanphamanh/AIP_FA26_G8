@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
-from app.approval.store import ApprovalRow, NoticeKind
+from app.approval.store import ApprovalRow, NoticeKind, OpenWaitKind
 from app.auth.ports import AdUser
 from app.core.fake_tag import FAKE_TAG
 from app.db.hours_mode import HoursModeReader, StaticHoursMode
@@ -69,6 +69,10 @@ class Notifier(Protocol):
 
 
 class Approvals(Protocol):
+    async def open_deadline(self, ticket_id: str, kind: OpenWaitKind) -> datetime | None:
+        """Existing persisted deadline, including tickets created before a deployment."""
+        ...
+
     async def create(
         self,
         ticket_id: str,
@@ -325,6 +329,7 @@ class NodeDeps:
     # đường E3 không có kịch bản cho prompt mới); wiring đặt theo Settings (mặc định bật).
     enable_query_rewrite: bool = False
     enable_requester_choice: bool = False
+    strict_requester_transactions: bool = False
     # Phase 4 S0-P11: `GROUNDING_GATE_ACTIONS` (ablation) — B10 áp B9 cho cả nhánh hành động. Mặc định = Settings (tắt).
     grounding_gate_actions: bool = False
     # Phase 4 P4: `lineage.commit_sha` (B10, B12) = `Settings.app_git_sha` (None = không biết — build từ cây bẩn/test).

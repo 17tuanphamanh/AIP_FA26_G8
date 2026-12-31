@@ -6,10 +6,13 @@ import type { DigestItem, DigestItemKind, DigestNeeds, RequesterStop, Source } f
 
 /** `summary`: câu tổng kết (bảng 5.2.5) ở dòng cuối `text` của vòng cuối còn khối — chỉ khi tách được chính xác. */
 export type Digest = { round: number; items: DigestItem[]; summary?: string };
-export type ChoiceOrigin = "need_choice" | "action_consent";
+export type ChoiceOrigin = "need_choice" | "action_consent" | "strict_multi_choice" | "smart_scope_hint";
 export type RequesterChoice = {
   lead: string;
-  choices: readonly { label: string; value: string }[];
+  choices: readonly { label: string; value: string; device?: string; detail?: string }[];
+  scopeKind?: "multi" | "device" | "folder";
+  manual?: string;
+  remainder?: string;
 };
 /** `origin`: chỉ giá trị do code backend đặt và đúng `kind` của nó — câu xác nhận (`question`) hoặc tin người gửi tự dừng (`rejection`). */
 export type Message = {
@@ -18,7 +21,7 @@ export type Message = {
   text: string;
   sources: Source[];
   digest?: Digest;
-  origin?: ChoiceOrigin | RequesterStop;
+  origin?: ChoiceOrigin | RequesterStop | "strict_fact_read";
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -81,12 +84,78 @@ const ITEM_KINDS: ReadonlySet<string> = new Set<DigestItemKind>(["result", "ques
 const NEEDS: ReadonlySet<string> = new Set<DigestNeeds>(["confirm", "answer", "none"]);
 const isIndex = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1;
 const isRequesterStop = (v: unknown): v is RequesterStop => v === "requester_cancelled" || v === "requester_expired";
-const isChoiceOrigin = (v: unknown): v is ChoiceOrigin => v === "need_choice" || v === "action_consent";
+const isChoiceOrigin = (v: unknown): v is ChoiceOrigin => v === "need_choice" || v === "action_consent" || v === "strict_multi_choice" || v === "smart_scope_hint";
+
+const MULTI_LEAD = "Bạn gửi hai việc. Chỉ chọn một việc cho yêu cầu này; việc còn lại cần tạo yêu cầu mới. Chưa thực hiện thao tác nào.";
+const MANUAL_SEP = "\nTrả lời bằng số hoặc nhập giá trị chính xác theo mẫu bên dưới.\n";
+const MANUAL_HEADER = "Chỉ bổ sung thông tin còn thiếu theo mẫu; không đổi thông tin cũ.";
+const MANUAL_END = "\nCó thể chỉ nhập một giá trị đúng.\nMuốn đổi yêu cầu: tạo yêu cầu mới.";
+
+// Chỉ các mẫu do strict_multi.py / smart_scope.py tạo; không biến văn bản LLM thành nút.
+function parseMultiChoice(text: string): RequesterChoice | null {
+  const lines = text.split("\n");
+  if (lines.length !== 4 || lines[0] !== MULTI_LEAD) return null;
+  const first = /^1\. (.{1,220})$/.exec(lines[1]!);
+  const second = /^2\. (.{1,220})$/.exec(lines[2]!);
+  const token = /^Chọn: CHỌN 1 ([0-9a-f]{12}) \| CHỌN 2 \1$/.exec(lines[3]!);
+  if (!first || !second || !token || first[1] === second[1]) return null;
+  return { lead: MULTI_LEAD, scopeKind: "multi", choices: [
+    { label: first[1]!, value: `CHỌN 1 ${token[1]}` },
+    { label: second[1]!, value: `CHỌN 2 ${token[1]}` },
+  ] };
+}
+
+function parseSmartScope(text: string): RequesterChoice | null {
+  const chunks = text.split(MANUAL_SEP);
+  if (chunks.length !== 2) return null;
+  const [hint, manual] = chunks as [string, string];
+  const lines = hint.split("\n");
+  const lead = lines.shift()!;
+  const device = lead === "Mình đã tra thiết bị thuộc tài khoản của bạn. Chọn số để xác định máy:"
+    || lead === "Mình đã tra thiết bị thuộc tài khoản của bạn. Có một máy; chọn 1 để xác định máy này:";
+  const folderPattern = /^(?:Quyền không thời hạn hiện có không cần gia hạn; mình không tự đổi thành quyền có hạn\. )?(?:Bạn yêu cầu [1-9][0-9]{0,2} ngày; quy tắc gia hạn tự động thư mục phòng mình tối đa [1-9][0-9]{0,2} ngày\. Trường hợp khác có thể cần IT duyệt; mình không tự giảm thời hạn\. )?(?:Mình bỏ những quyền không khớp quy định gia hạn\. |Chưa xác minh được chính sách cho tất cả quyền; sẽ kiểm tra lại lựa chọn trước khi đề xuất thao tác\. )?Mình đã kiểm tra quyền hiện có phù hợp của bạn\. (?:Chọn số để xác định thư mục gia hạn:|Có một thư mục phù hợp; chọn 1 để dùng thư mục này:)$/;
+  if (!device && !folderPattern.test(lead)) return null;
+  if (manual !== `${MANUAL_HEADER}\n${device ? "Mã máy: LAP-1234" : "Đường dẫn: phong-ban/thu-muc"}${MANUAL_END}`) return null;
+  let remainder: string | undefined;
+  const last = lines.at(-1);
+  if (last?.startsWith("Hiển thị ")) {
+    const more = device
+      ? /^Hiển thị 5\/([0-9]+); nhập trực tiếp mã nếu cần máy khác\.$/
+      : /^Hiển thị 5\/([0-9]+); nếu cần thư mục khác hãy nhập đúng đường dẫn\.$/;
+    const found = more.exec(last);
+    if (!found || Number(found[1]) <= 5) return null;
+    remainder = lines.pop();
+  }
+  if (lines.length < 1 || lines.length > 5 || (remainder && lines.length !== 5) ||
+      (lead.includes("chọn 1 để") !== (lines.length === 1))) return null;
+  const choices: { label: string; value: string; device?: string; detail?: string }[] = [];
+  const exactValues: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    const row = /^(\d)\. (.+)$/.exec(line);
+    if (!row || Number(row[1]) !== index + 1) return null;
+    if (device) {
+      const match = /^([A-Z]{2,4}-[0-9]{3,5}) \((đã đăng ký|chưa đăng ký)\)$/.exec(row[2]!);
+      if (!match) return null;
+      const id = match[1]!;
+      exactValues.push(id);
+      choices.push({ label: id, value: String(index + 1), device: id, detail: match[2] });
+    } else {
+      const match = /^([A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+){1,4}) \((chỉ đọc|chỉnh sửa|toàn quyền), hết hạn (\d{2}\/\d{2}\/\d{4})(, cần IT duyệt)?\)$/.exec(row[2]!);
+      if (!match || match[1]!.length > 90 || match[1]!.split("/").some((x) => x === "." || x === "..")) return null;
+      exactValues.push(match[1]!);
+      choices.push({ label: match[1]!, value: String(index + 1), detail: `${match[2]}, hết hạn ${match[3]}${match[4] ?? ""}` });
+    }
+  }
+  if (new Set(exactValues).size !== choices.length) return null;
+  return { lead, scopeKind: device ? "device" : "folder", choices, manual, remainder };
+}
 
 /** Explicit local-demo choices. Server validates owner, exact receipt and nonce; UI never authorizes a write.
  *  Only a question origin can carry choices; a requester stop (cancelled / expired) never does. */
 export function parseRequesterChoice(text: string, origin: Message["origin"]): RequesterChoice | null {
   if (!isChoiceOrigin(origin)) return null;
+  if (origin === "strict_multi_choice") return parseMultiChoice(text);
+  if (origin === "smart_scope_hint") return parseSmartScope(text);
   const split = text.lastIndexOf("\nLựa chọn: ");
   if (split < 0) return null;
   const lead = text.slice(0, split);
@@ -148,6 +217,7 @@ function toDigest(raw: Record<string, unknown>): Digest | null {
 function toOrigin(role: Message["role"], kind: string, origin: unknown): Message["origin"] {
   if (role !== "assistant") return undefined;
   if (kind === "question" && isChoiceOrigin(origin)) return origin;
+  if (kind === "result" && origin === "strict_fact_read") return origin; // Backend xác minh dữ kiện, không phải thông báo thay đổi thao tác.
   return kind === "rejection" && isRequesterStop(origin) ? origin : undefined;
 }
 

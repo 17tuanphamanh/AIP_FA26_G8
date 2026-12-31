@@ -33,6 +33,7 @@ DP = {
 E5_REASONS = frozenset({
     "llm_high_risk", "policy_deny", "approval_target_unverified", "llm_layer_disabled", "no_valid_approver",
     "approver_no_longer_valid", "person_no_longer_valid", "action_plan_changed_since_approval", "recheck_failed",
+    "access_limit_verified", "access_scope_verified", "foreign_account_privacy", "access_level_mismatch", "smart_scope_stale", "device_scope_changed",  # strict verified current ACL preflight
     "technical_l2",  # D-104 R3A (`policy_deny` nay chỉ còn ở dòng cũ)
 })  # fmt: skip
 E0_TEXT = TEMPLATES.of("E0").user_message  # D-98: câu E0 nêu lý do chung — nguyên văn ghim ở test_messages_scope.py
@@ -71,6 +72,12 @@ def test_e0_unchanged_and_other_codes_have_no_reason_map() -> None:
         if code is ExitCode.E1:  # D-84 (12/11) thao tác ngược; D-98 (17/11) nghi tấn công, intent không chắc
             assert set(TEMPLATES.of(code.value).user_message_by_reason) == {
                 "reverse_action_requested", "injection_suspected", "intent_low_confidence"}
+        elif code is ExitCode.E4:
+            # Intentional localized reasons for safely stopping an unclear revised scope.
+            reasons = TEMPLATES.of(code.value).user_message_by_reason
+            assert set(reasons) == {"access_revision_ambiguous", "scope_revision_ambiguous"}
+            assert all("chưa thực hiện thao tác nào" in message.lower()
+                       and "tạo yêu cầu mới" in message.lower() for message in reasons.values())
         elif code is not ExitCode.E5:
             assert TEMPLATES.of(code.value).user_message_by_reason == {}, code
 

@@ -39,6 +39,7 @@ x-backend-env: &backend-env
   TICKET_LOCK_TIMEOUT: ${TICKET_LOCK_TIMEOUT:-5}
   EVAL_MODE: ${EVAL_MODE:-false}
   ENABLE_PROACTIVE_DIAGNOSIS: ${ENABLE_PROACTIVE_DIAGNOSIS:-true}
+  STRICT_REQUESTER_TRANSACTIONS: ${STRICT_REQUESTER_TRANSACTIONS:-false}
   ENABLE_REQUESTER_CHOICE: ${ENABLE_REQUESTER_CHOICE:-false}  # chỉ dev/test: người gửi xác nhận trước lệnh ghi; backend và worker cùng giá trị
   ENABLE_IT_HELP: ${ENABLE_IT_HELP:-true}  # D-76: tắt → it_help như out_of_scope (phương án lùi)
   ENABLE_KB_FOLLOWUP: ${ENABLE_KB_FOLLOWUP:-true}  # D-78: tắt → "Chưa ổn" sau câu trả lời KB ra E8 như cũ (phương án lùi)

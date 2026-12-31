@@ -522,10 +522,10 @@ def test_g25_b11_effects_keyed_per_question_turn() -> None:
     tree = ast.parse(Path(b11_slots.__file__).read_text(encoding="utf-8"))
     once = [c for c in ast.walk(tree) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
             and c.func.attr == "once"]  # fmt: skip
-    assert len(once) == 2  # notify_user + deadline_set
-    for c in once:
-        sub = {k.arg: k.value for k in c.keywords}.get("sub")
-        assert isinstance(sub, ast.JoinedStr), "P5: khoá RIÊNG từng lượt hỏi (sub=f\"q{n}\")"
+    assert len(once) == 4  # clarify notify/deadline + verified no-op account result notify/deadline
+    subs = [{k.arg: k.value for k in c.keywords}.get("sub") for c in once]
+    assert sum(isinstance(sub, ast.JoinedStr) for sub in subs) == 2  # distinct q{n} for each clarification
+    assert sum(isinstance(sub, ast.Constant) and sub.value == "unlock_not_needed" for sub in subs) == 2
 
 
 def test_g25_clarify_wait_interrupt_is_first_statement() -> None:

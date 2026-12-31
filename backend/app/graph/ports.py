@@ -194,6 +194,11 @@ class TicketReader(Protocol):
 class TicketStore(TicketReader, Protocol):
     """`db/tickets.SqlTicketStore` — B20 đọc `created_at`, số lượt, ghi kết quả cuối MỘT lần."""
 
+    async def list_own(self, requester_id: str, limit: int) -> list[TicketRow]:
+        """P3 "Gần đây" (`GET /api/tickets`): ticket GỐC của ĐÚNG `requester_id`, `created_at DESC, ticket_id DESC`, tối đa `limit`,
+        trừ ticket người đó đã ẩn (lọc trước `LIMIT`). Chỉ DB."""
+        ...
+
     async def created_at(self, ticket_id: str) -> datetime: ...
 
     async def strategy_of(self, ticket_id: str) -> str | None:
@@ -312,11 +317,6 @@ class TicketRepo(TicketStore, Protocol):
         ...
 
     async def display_rows(self, root_ids: Sequence[str]) -> list[DisplayRow]: ...
-
-    async def list_own(self, requester_id: str, limit: int) -> list[TicketRow]:
-        """P3 "Gần đây" (`GET /api/tickets`): ticket GỐC của ĐÚNG `requester_id`, `created_at DESC, ticket_id DESC`, tối đa `limit`,
-        trừ ticket người đó đã ẩn (lọc trước `LIMIT`). Chỉ DB."""
-        ...
 
     async def hide(self, user_id: str, ticket_id: str, at: datetime) -> None:
         """P3 menu ⋯ "Xóa": ẩn ticket khỏi "Gần đây" của `user_id` — idempotent, không đổi dữ liệu nghiệp vụ."""

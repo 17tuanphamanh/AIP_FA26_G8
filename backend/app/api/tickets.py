@@ -75,8 +75,9 @@ from app.domain.override import (
     OverrideRecord,
     original_decision,
 )
+from app.domain.requester_choice import StrictActionConsent, read_action_consent
 from app.domain.session_memory import can_follow, follow_up_open, prior_label_hint
-from app.domain.states import S_CLARIFYING, S_CONFIRMING, S_NEW
+from app.domain.states import S_CLARIFYING, S_CONFIRMING, S_NEW, S_PENDING_APPROVAL
 from app.domain.ticket_display import (
     DisplayRow,
     DisplayStatus,
@@ -213,6 +214,7 @@ class TicketView(BaseModel):
     # Q13b (D-79): FE mở ô "Hỏi tiếp về yêu cầu này" — cờ `ENABLE_SESSION_MEMORY` bật VÀ ticket đã kết thúc VÀ là ticket GỐC VÀ người đọc là
     # CHỦ ticket (L1/L2 đọc được ticket người khác nhưng không hỏi tiếp thay).
     can_follow_up: bool = False
+    strict_can_withdraw: bool = Field(default=False, exclude_if=lambda value: not value)  # Opt-in only; preserve legacy JSON keys.
     # D-99 (17/11): tiến độ xử lý của bộ phận IT cho từng ca của ticket (và con của nó) — None khi không có ca / nguồn ca không có.
     handling: list[HandlingView] | None = None
     # True only after final graph checkpoint and current turn have closed. Optional compatibility for old clients.
@@ -462,6 +464,9 @@ async def read_ticket(
             settled and request.app.state.settings.enable_session_memory and follow_up_open(row.final_state) and row.parent_ticket_id is None
             and row.requester_id == p.user_id
         ),
+        strict_can_withdraw=(waiting_for == "approval" and row.requester_id == p.user_id
+                             and isinstance(read_action_consent(consent), StrictActionConsent)
+                             and consent.get("selected") == "confirmed"),
         handling=handling, settled=settled, display_status=shown,
     )  # fmt: skip
 
@@ -510,6 +515,20 @@ async def post_message(
     body = await parse_body(request, MessageIn)
     redacted = await redact(desk, request, body.text)
     await record_redacted(desk, request, p, ticket_id, redacted)
+    snap = await desk.runner.snapshot(ticket_id)
+    receipt = read_action_consent(snap.values.get("action_consent"))
+    if (snap.values.get("status") == S_PENDING_APPROVAL and isinstance(receipt, StrictActionConsent)
+            and receipt.selected == "confirmed" and receipt.requester_id == p.user_id
+            and body.text.strip() == "HỦY YÊU CẦU"):
+        # Only the explicit withdrawal control closes the immutable plan. Other messages use the
+        # normal clarification guard (409 while pending); duplicated confirmation never withdraws it.
+        # The event is checked again under the runner's ticket lock.
+        await start_event(
+            desk.runner, ticket_id, S_PENDING_APPROVAL,
+            {"kind": "requester_abort", "actor_id": p.user_id},
+            spawn=desk.background.spawn, session_id=p.session_id,
+        )
+        return _accepted(ticket_id, S_PENDING_APPROVAL, redacted.notices)
     await start_event(
         desk.runner, ticket_id, S_CLARIFYING,
         {"kind": "user_reply", "text": redacted.text, "actor_id": p.user_id, "screen_hit": hit_payload(injection.match(body.text))},  # D-92: chỉ mã mẫu

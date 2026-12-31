@@ -619,3 +619,14 @@ async def test_sse_waits_for_final_turn_after_final_row(monkeypatch: pytest.Monk
         assert response.status_code == 200
         assert frames[-1].event == "done"
         assert any(frame.event == "message_end" and frame.data["data"]["message_id"].startswith("escalation:") for frame in frames)
+
+
+
+@pytest.mark.parametrize(("event", "diagnosis"), [
+    ("strict_fact_answer_verified", "done"), ("strict_fact_answer_unavailable", "failed"),
+])
+def test_b11_direct_fact_answer_closes_diagnosis_not_clarification(event, diagnosis) -> None:
+    row = FeedRow(1, "t", "B11", event, "S_CONFIRMING", _epoch())
+    out = events.status_events(row, "t", None)
+    assert [(e["step"], e["data"]["state"]) for e in out] == [("diagnose", diagnosis), ("answer", "done")]
+    assert events.message_kind(row.step, row.event, None) == "result"

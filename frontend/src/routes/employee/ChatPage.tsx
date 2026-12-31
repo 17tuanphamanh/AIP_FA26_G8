@@ -37,6 +37,8 @@ import {
   UNKNOWN_HANDLING_LABEL,
   isFinal,
   POLL_PROCESSING_MS,
+  POLL_REQUESTER_CHOICE_MS,
+  requesterWaitChoice,
   REQUESTER_STOP_LABEL,
   finalNoteOf,
   handlingText,
@@ -86,18 +88,24 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   const queryKey = useMemo(() => userId ? ["ticket", ticketId, userId] : ["ticket", ticketId], [ticketId, userId]);
   const access = useReadAccess(queryKey, stopOn);
   const settlingRef = useRef(false);
+  const sendingRef = useRef(false);
   const streamPhaseRef = useRef<StreamPhase>("off"); // SSE đang sống → polling chỉ còn là lưới an toàn thưa
+  // Một query duy nhất theo owner + ticket hiện tại. Chỉ nhịp nút người gửi được tiếp tục ở tab nền.
+  const choiceInCache = !!userId && requesterWaitChoice(queryClient.getQueryData<TicketView>(queryKey));
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => access.read(() => getTicket(ticketId), signal),
-    // 2 s đang xử lý · 10 s chờ người · dừng khi có final_state; 403/404 → dừng (không hỏi mãi một ticket không đọc được).
+    // 2 s đang xử lý · 2,5 s nút người gửi · 10 s chờ khác · dừng khi có final_state; 403/404 → dừng (không hỏi mãi một ticket không đọc được).
     // Vừa gửi xong (202) mà ticket chưa đổi bước → đang xử lý thật → 2 s, không theo `waiting_for` cũ.
     refetchInterval: (q) => {
-      if (access.denied() || stopOn(q.state.error)) return false;
+      if (access.denied() || stopOn(q.state.error) || sendingRef.current) return false;
       const delay = pollDelay(q.state.data);
       if (delay !== false && streamPhaseRef.current === "streaming") return POLL_STREAMING_MS;
-      return delay !== false && settlingRef.current ? POLL_PROCESSING_MS : delay;
+      if (delay !== false && settlingRef.current) return POLL_PROCESSING_MS;
+      if (delay !== false && userId && requesterWaitChoice(q.state.data)) return POLL_REQUESTER_CHOICE_MS;
+      return delay;
     },
+    refetchIntervalInBackground: choiceInCache,
     retry: false,
   });
   const readError = access.denial ?? query.error;
@@ -175,6 +183,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
 
   /** Gửi + hiện `notices` + gọi lại ngay; lỗi trả về cho nơi gọi tự hiện (ô nhập dưới, hay từng khối tin tổng hợp). */
   async function submit(send: () => Promise<Accepted>): Promise<SendResult> {
+    sendingRef.current = true;
     setSending(true);
     setFieldError(null);
     setError(null);
@@ -190,6 +199,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
       if (e instanceof ApiError && e.status === 409) void queryClient.invalidateQueries({ queryKey });
       return { ok: false, error: e };
     } finally {
+      sendingRef.current = false;
       setSending(false);
       setWaitNote(null);
     }
@@ -209,6 +219,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   async function sendFollowUp() {
     const value = draft.trim();
     if (!value || sending) return;
+    sendingRef.current = true;
     setSending(true);
     setFieldError(null);
     setError(null);
@@ -225,6 +236,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
       setFieldError(described.field);
       setError(described.message);
     } finally {
+      sendingRef.current = false;
       setSending(false);
       setWaitNote(null);
     }
@@ -272,7 +284,13 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
   const stop = requesterStopOf(view, messages); // người gửi tự hủy / để hết hạn — khác "Bị từ chối" của IT hay chính sách
   const projected = unknownHandling(view) ? UNKNOWN_HANDLING_LABEL
     : view.display_status === "processing" && !view.final_state ? undefined : displayLabel(view.display_status);
-  const pillLabel = projected ?? (progress
+  const latest = messages.at(-1);
+  const confirmingAnswer = latest?.role === "assistant" && (latest.kind === "answer" || (latest.kind === "result" && latest.origin === "strict_fact_read"));
+  // Read-only information uses the same presentation distinction as the feedback panel.
+  // Preserve the actual status and all other projected labels.
+  const informationFeedback = waiting === "confirm" && view.status === "S_CONFIRMING" && !progress && !stop &&
+    (view.display_status == null || view.display_status === "result_confirmation") && confirmingAnswer;
+  const pillLabel = informationFeedback ? "Chờ bạn phản hồi thông tin" : projected ?? (progress
     ? parentStatusLabel(view, progress)
     : stop
       ? REQUESTER_STOP_LABEL[stop]
@@ -290,9 +308,17 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
     />
   ) : null;
   const composer = composerFor(view, waiting, settling, deadline !== null && deadline === expiredDeadline, progress !== null);
-  const latest = messages.at(-1);
   const explicitChoice = waiting === "clarify" && latest?.role === "assistant" && latest.kind === "question"
     ? parseRequesterChoice(latest.text, latest.origin) : null;
+  // Đặt điều khiển ngay dưới đúng câu hỏi hiện hành; origin không được stream.
+  const inlineChoice = explicitChoice !== null && official.at(-1) === latest;
+  const choiceButtons = explicitChoice ? <RequesterChoiceButtons choice={explicitChoice} disabled={sending}
+    onSelect={(value) => void run(() => sendMessage(ticketId, value))} /> : null;
+  const sendNotice = waitNote || error ? (
+    <p role={error ? "alert" : "status"} className={`px-5 text-secondary ${error ? "text-danger" : "text-ink-2"}`}>
+      {error ?? waitNote}
+    </p>
+  ) : null;
   const followUp = finished && view.can_follow_up === true; // Q13b: ô "Hỏi tiếp" trên ticket đã kết thúc
 
   return (
@@ -334,6 +360,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
           ) : null}
           <Conversation
             messages={official}
+            latestAction={inlineChoice ? <>{choiceButtons}{sendNotice}</> : undefined}
             quiet={(m) => m.role === "assistant" && streamedTexts.has(m.text)}
             renderDigest={(digest) => (
               <DigestMessage
@@ -372,9 +399,11 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
             settling={settling}
             sending={sending}
             parent={progress !== null}
+            confirmingAnswer={confirmingAnswer}
             replyShown={activeRound !== null}
             streamShown={progressShown || streaming.length > 0}
             onConfirm={(ok) => void run(() => confirmTicket(ticketId, confirmBody(ok, ok ? undefined : draft)))}
+            onWithdraw={() => void run(() => sendMessage(ticketId, "HỦY YÊU CẦU"))}
           />
           {query.isError ? (
             <p role="status" className="text-secondary text-ink-2">
@@ -389,15 +418,9 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
         <div className="relative flex shrink-0 justify-center bg-white px-6 pb-4 max-lg:px-3 max-lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
           <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-linear-to-t from-white to-white/0" />
           <div className="flex w-full max-w-(--chat-width) flex-col gap-2">
-            {waitNote || error ? (
-              <p role={error ? "alert" : "status"} className={`px-5 text-secondary ${error ? "text-danger" : "text-ink-2"}`}>
-                {error ?? waitNote}
-              </p>
-            ) : null}
-            {explicitChoice ? (
-              <RequesterChoiceButtons choice={explicitChoice} disabled={sending}
-                onSelect={(value) => void run(() => sendMessage(ticketId, value))} />
-            ) : <Composer
+            {!inlineChoice ? sendNotice : null}
+            {explicitChoice && !inlineChoice ? choiceButtons : null}
+            {!explicitChoice || explicitChoice.manual ? <Composer
               variant="chat"
               label={composer.label}
               placeholder={composer.placeholder}
@@ -410,7 +433,7 @@ export function ChatPage({ ticketId }: { ticketId: string }) {
               disabled={!composer.enabled}
               busy={sending}
               error={fieldError}
-            />}
+            /> : null}
             <p className="text-center text-label font-normal text-ink-2">Trợ lý AI có thể nhầm — hãy đọc kỹ hướng dẫn trước khi làm theo.</p>
           </div>
         </div>
@@ -433,7 +456,7 @@ function composerFor(view: TicketView, waiting: TicketView["waiting_for"], settl
   }
   if (waiting === "clarify") return { enabled: true, label: "Trả lời", placeholder: "Trả lời câu hỏi ở trên…" };
   // Q13a (D-78): ghi chú gửi kèm "Chưa ổn" sau câu trả lời KB mở vòng hỏi tiếp (tối đa 2 vòng) — gợi ý người dùng mô tả đã thử gì.
-  if (waiting === "confirm") return { enabled: true, label: "Ghi chú nếu chưa ổn", placeholder: "Chưa ổn? Ghi bạn đã thử gì, lỗi còn thế nào rồi bấm Chưa ổn…" };
+  if (waiting === "confirm") return { enabled: true, label: "Ghi chú nếu chưa ổn", placeholder: "Ghi điều còn thiếu hoặc câu hỏi về việc này, rồi chọn Chưa ổn…" };
   if (waiting === "approval") return { enabled: false, label: "Tin nhắn", placeholder: approvalExpired ? "Đang chuyển kỹ thuật viên" : "Đang chờ IT duyệt" };
   if (waiting === "reply") return { enabled: false, label: "Tin nhắn", placeholder: "Phản hồi trong khung ở trên" };
   if (waiting === "risk_review" || view.display_status === "risk_review") return { enabled: false, label: "Tin nhắn", placeholder: "Chờ IT xác minh dữ kiện" };
@@ -451,11 +474,13 @@ type ActionPanelProps = {
   parent: boolean;
   /** Tin tổng hợp đang có form trả lời (waiting_for = reply) — khi đó form nằm trong hội thoại. */
   replyShown: boolean;
+  confirmingAnswer: boolean;
   /** Đồng hồ chờ duyệt (null = không có hạn → chỉ nhãn tĩnh). */
   clock: ReactNode;
   /** Khung tiến trình / chữ chạy đang hiện → không vẽ thêm dòng "đang xử lý" (một chỉ báo là đủ). */
   streamShown: boolean;
   onConfirm: (ok: boolean) => void;
+  onWithdraw: () => void;
 };
 
 /** Ảnh đại diện trợ lý của lượt đang chạy: `busy` → vòng quay mảnh quanh logo (tắt khi giảm chuyển động). */
@@ -468,11 +493,12 @@ function TurnAvatar({ busy }: { busy: boolean }) {
   );
 }
 
-function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShown, clock, streamShown, onConfirm }: ActionPanelProps) {
+function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShown, confirmingAnswer, clock, streamShown, onConfirm, onWithdraw }: ActionPanelProps) {
   if (isFinal(view)) {
     return (
       <div className="flex flex-col items-start gap-3 rounded-group border border-line bg-group p-5 motion-safe:animate-rise-in" data-testid="final-note">
         <p>{parent ? PARENT_FINAL_NOTE : finalNoteOf(view, stop)}</p>
+        {view.can_follow_up === true ? <p className="text-secondary text-ink-2">Bạn có thể hỏi tiếp ở ô bên dưới. Hệ thống sẽ tạo một yêu cầu mới có liên quan; yêu cầu đã đóng được giữ nguyên.</p> : null}
         {parent && view.handling?.length ? (
           <ul data-testid="handling-lines" className="flex list-disc flex-col gap-1 pl-5 text-secondary">
             {view.handling.map((h) => (
@@ -493,7 +519,12 @@ function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShow
   if (waiting === "confirm") {
     return (
       <div className="ml-10 flex flex-wrap items-center gap-3 rounded-group border border-line bg-white py-4 pr-4 pl-5 motion-safe:animate-rise-in">
-        <span className="grow font-semibold">Vấn đề của bạn đã được giải quyết chưa?</span>
+        <div className="min-w-0 grow basis-52">
+          <p className="font-semibold">{confirmingAnswer ? "Câu trả lời trên đã đủ thông tin bạn cần chưa?" : "Kết quả trên đã đáp ứng yêu cầu của bạn chưa?"}</p>
+          <p className="mt-1 text-secondary text-ink-2">{confirmingAnswer
+            ? "Đã ổn: câu trả lời đủ thông tin và bạn muốn đóng yêu cầu. Chưa ổn: ghi câu hỏi hoặc điều cần bổ sung ở ô bên dưới để hệ thống xem xét hỗ trợ tiếp."
+            : "Đã ổn: kết quả đáp ứng yêu cầu và bạn muốn đóng yêu cầu. Chưa ổn: ghi điều còn thiếu ở ô bên dưới để hệ thống xem xét hỗ trợ tiếp."}</p>
+        </div>
         <button
           type="button"
           disabled={sending}
@@ -510,6 +541,10 @@ function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShow
         >
           Đã ổn
         </button>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+          <p className="text-secondary text-ink-2">Muốn hỏi một việc khác? Bạn có thể tạo yêu cầu mới mà không phải gửi đánh giá ở đây.</p>
+          <Link to="/chat" className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-3 text-secondary font-semibold text-fpt-blue hover:bg-group focus-visible:outline-2 focus-visible:outline-fpt-blue">Hỏi câu khác (tạo yêu cầu mới)</Link>
+        </div>
       </div>
     );
   }
@@ -521,6 +556,19 @@ function ActionPanel({ view, stop, waiting, settling, sending, parent, replyShow
           {clock ?? <span className="text-label text-orange-ink">Chờ IT duyệt</span>}
           <p>Yêu cầu cần IT duyệt trước khi thực hiện.</p>
           <span className="text-label font-normal text-ink-2">Bạn có thể rời trang — kết quả sẽ hiện trong cuộc trò chuyện này.</span>
+          {waiting === "approval" && view.strict_can_withdraw === true ? (
+            <div className="mt-2 flex flex-col items-start gap-2">
+              <p className="text-secondary">Nếu muốn đổi hoặc dừng yêu cầu, hãy hủy yêu cầu đang chờ duyệt. Bạn có thể tạo yêu cầu mới sau đó.</p>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={onWithdraw}
+                className="min-h-11 rounded-full border border-line bg-white px-5 font-semibold hover:bg-group disabled:opacity-60"
+              >
+                Hủy yêu cầu này
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     );

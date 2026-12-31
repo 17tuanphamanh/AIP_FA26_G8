@@ -137,3 +137,23 @@ describe("xác nhận của người gửi: `origin` chỉ nhận đúng vai tr�
     expect(shown(message)).toContain(`XÁC NHẬN ${A}`);
   });
 });
+
+
+it("confirmation lịch sử có ngữ cảnh trước xác nhận và không thêm nút; hiện hành vẫn là câu hỏi", () => {
+  const raw = {role:"assistant",kind:"question",origin:"action_consent",text:"Xác nhận trước khi thực hiện\nĐặt lại mật khẩu tài khoản đăng nhập (AD) của nv001. Thông tin đăng nhập cũ có thể không còn hiệu lực.\nNgười yêu cầu: nv001. Sau xác nhận, hệ thống mới kiểm tra lại điều kiện thực hiện.\nChưa có thao tác nào được thực hiện. Nếu thông tin không đúng, hãy hủy và tạo yêu cầu mới.\nLựa chọn: XÁC NHẬN 0123456789ab | HỦY 0123456789ab"};
+  const messages = normalizeConversation([raw]);
+  const ui = render(<Conversation messages={messages} latestAction={<button>Đúng, thực hiện</button>} />);
+  expect(screen.getByRole("heading", {name:"Thông tin dưới đây có đúng với yêu cầu của bạn không?"})).toBeTruthy();
+  ui.rerender(<Conversation messages={normalizeConversation([raw,{role:"user",text:"Xác nhận thực hiện"},{role:"assistant",kind:"result",text:"Đã thực hiện."}])}/>);
+  expect(screen.getByRole("heading", {name:"Thông tin trước khi xác nhận"})).toBeTruthy();
+  expect(screen.getByText("Đã thực hiện.")).toBeTruthy();
+  expect(screen.queryByRole("button", {name:"Đúng, thực hiện"})).toBeNull();
+});
+
+
+it("known result origin strict_fact_read is preserved only for assistant result",()=>{
+  const result=normalizeConversation([{role:"assistant",kind:"result",origin:"strict_fact_read",text:"Kết quả demo"}]);
+  expect(result[0]?.origin).toBe("strict_fact_read");
+  expect(normalizeConversation([{role:"user",kind:"result",origin:"strict_fact_read",text:"Kết quả demo"}])[0]?.origin).toBeUndefined();
+  expect(normalizeConversation([{role:"assistant",kind:"question",origin:"strict_fact_read",text:"Kết quả demo"}])[0]?.origin).toBeUndefined();
+});

@@ -18,10 +18,11 @@ from app.tools import models as m
 READ_STEPS = frozenset({"B6", "B11"})  # [Chốt 17.3]: chẩn đoán + kiểm target
 WRITE_STEPS = frozenset({"B17"})  # [Chốt]: B17 là điểm ghi duy nhất
 RECHECK_STEP = "B17_RECHECK"  # 3-Q37: B17 ĐỌC lại AD trước khi ghi (tool đọc không bao giờ khai báo "B17")
+CONSENT_RECHECK_STEP = "B15_CONSENT_RECHECK"  # Strict: fresh reads before approval creation
 APPROVER_STEP = "B15_APPROVER"  # Phase 4 4b P3: B15 tra người duyệt + chuỗi quản lý của họ (ad_get_user)
 # Soát executor 12/11 (N1): B17 đọc lại các fact luật dùng (máy, chứng chỉ, khoá tài khoản, quyền, danh mục) ngay trước khi ghi —
 # bản chụp B6/B11 có thể cũ sau thời gian chờ duyệt (đặc tả B17 §0.3). Vẫn là tool ĐỌC, nhãn riêng như 3-Q37 (không "B17").
-DIAG_STEPS = READ_STEPS | {RECHECK_STEP}
+DIAG_STEPS = READ_STEPS | {RECHECK_STEP, CONSENT_RECHECK_STEP}
 READ_TIMEOUT_S = 5.0  # [Chốt 17.3]: đọc 5 giây, 2 lần retry
 WRITE_TIMEOUT_S = 5.0  # [Chốt 17.3]: ghi 5 giây, KHÔNG retry
 
@@ -107,7 +108,7 @@ SPECS: tuple[ToolSpec, ...] = (
     # ---- Tool đọc nội bộ: B1 chụp requester_context, B11 kiểm target (B01 mục 3, B11 mục 3), B17 kiểm lại người gửi +
     # người hưởng lợi (3-Q37: nhãn riêng `B17_RECHECK` — nhãn `B17` chỉ dành cho tool ghi, `validate_specs` giữ luật đó), B15 tra
     # người duyệt + chuỗi quản lý của họ (Phase 4 4b P3: `B15_APPROVER`) ----
-    _read("ad_get_user", "ad", m.UserIn, m.AdUser, steps=frozenset({"B1", "B11", RECHECK_STEP, APPROVER_STEP})),
+    _read("ad_get_user", "ad", m.UserIn, m.AdUser, steps=frozenset({"B1", "B11", RECHECK_STEP, APPROVER_STEP, CONSENT_RECHECK_STEP})),
     # ---- Tool ghi (chỉ B17) [Suy luận từ 4 loại yêu cầu + 20 luật, P5 mục 4] ----
     _write("reset_password", "ad", m.UserAccountIn, m.ResetPasswordResult, "partial", "lock_account"),
     _write("unlock_account", "ad", m.UserAccountIn, m.LockStateResult, "full", "lock_account"),

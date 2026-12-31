@@ -104,6 +104,31 @@ TABLE: Final[Mapping[tuple[str, str, str | None], Entry]] = {
         (S_("clarify", "active", "Cần bạn cho biết đang gặp việc gì"),), "Yêu cầu chưa rõ loại việc nên cần hỏi lại một câu",
     ),
     ("B11", "triage_reply", None): Entry((S_("clarify", "done", "Đã nhận câu trả lời của bạn"),)),
+    ("B3", "strict_multi_choice_asked", None): Entry(
+        (S_("clarify", "active", "Chọn một việc để xử lý"),), "Việc còn lại cần tạo yêu cầu mới",
+    ),
+    ("B11", "strict_multi_choice_selected", None): Entry(
+        (S_("clarify", "done", "Đã nhận việc bạn chọn"), S_("safety", "active", "Đang kiểm tra lại yêu cầu đã chọn")),
+    ),
+    ("B10", "strict_approval_inquiry_asked", None): Entry((S_("clarify", "active", "Cần xác minh yêu cầu của bạn"),)),
+    ("B10", "strict_fact_answer", None): Entry((S_("answer", "done", "Đã trả lời thông tin"),)),
+    ("B10", "strict_fact_read_requested", None): Entry((S_("diagnose", "active", "Đang xác minh thông tin"),)),
+    ("B11", "strict_fact_read_deferred", None): Entry((S_("diagnose", "done", "Đã kiểm tra thông tin"),)),
+    ("B11", "strict_fact_answer", None): Entry((S_("clarify", "done", "Đã trả lời thông tin"),)),
+    ("B11", "strict_fact_answer_verified", None): Entry((
+        S_("diagnose", "done", "Đã kiểm tra thông tin"), S_("answer", "done", "Đã trả lời thông tin"),
+    )),
+    ("B11", "strict_fact_answer_unavailable", None): Entry((
+        S_("diagnose", "failed", "Chưa xác minh được thông tin"), S_("answer", "done", "Đã phản hồi yêu cầu"),
+    )),
+    ("B11", "strict_approval_status_answered", None): Entry((S_("clarify", "done", "Đã trả lời về yêu cầu gần đây"),)),
+    ("B11", "access_level_mismatch", None): Entry((S_("clarify", "done", "Đã đối chiếu mức quyền hiện có"),)),
+    ("B11", "access_limit_verified", None): Entry(
+        (S_("clarify", "done", "Đã kiểm tra thời hạn và quyền"),),
+    ),
+    ("B11", "strict_unlock_not_needed", None): Entry(
+        (S_("clarify", "done", "Tài khoản không bị khóa"),),
+    ),
     ("B5", "child_started", None): Entry((S_("diagnose", "active", "Đang kiểm tra hệ thống"),)),
     ("B6", "diagnosed", None): Entry((
         S_("diagnose", "done", "Đã kiểm tra hệ thống"), S_("lookup", "active", "Đang tra cứu hướng dẫn"),
@@ -210,6 +235,16 @@ MESSAGE_KIND: Final[Mapping[tuple[str, str], str]] = {
     ("B10", "deflected_info_only"): "answer",
     ("B11", "asked"): "question",
     ("B3", "triage_asked"): "question",  # Q1: tin `origin="triage"` — `pick_message` tách khỏi câu hỏi B11
+    ("B3", "strict_multi_choice_asked"): "question",
+    ("B11", "access_limit_verified"): "rejection",
+    ("B11", "access_level_mismatch"): "rejection",
+    ("B11", "strict_unlock_not_needed"): "result",
+    ("B10", "strict_approval_inquiry_asked"): "question",
+    ("B10", "strict_fact_answer"): "result",
+    ("B11", "strict_fact_answer"): "result",
+    ("B11", "strict_fact_answer_verified"): "result",
+    ("B11", "strict_fact_answer_unavailable"): "result",
+    ("B11", "strict_approval_status_answered"): "result",
     ("B18", "executed_ok"): "result",
     ("B16", "rejected"): "rejection",
 }
@@ -386,12 +421,35 @@ def pick_message(conversation: Sequence[Mapping[str, Any]], row: FeedRow) -> Map
     kind = message_kind(row.step, row.event, row.exit_code)
     if kind is None or row.ordinal is None:
         return None
-    triage = (row.step, row.event) == ("B3", "triage_asked")  # Q1: thứ tự đếm theo (step, event) → chỉ so với tin CÙNG nguồn
+    source = {
+        ("B3", "triage_asked"): TRIAGE_ORIGIN,
+        ("B3", "strict_multi_choice_asked"): "strict_multi_choice",
+        ("B11", "access_limit_verified"): "access_limit_verified",
+        ("B11", "access_level_mismatch"): "access_level_mismatch",
+        ("B11", "strict_unlock_not_needed"): "strict_unlock_not_needed",
+        ("B10", "strict_approval_inquiry_asked"): "strict_approval_inquiry",
+        ("B10", "strict_fact_answer"): "strict_fact_read",
+        ("B11", "strict_fact_answer"): "strict_fact_read",
+        ("B11", "strict_fact_answer_verified"): "strict_fact_read",
+        ("B11", "strict_fact_answer_unavailable"): "strict_fact_read",
+        ("B11", "strict_approval_status_answered"): "strict_approval_inquiry",
+    }.get((row.step, row.event))
+
+    def same_source(message: Mapping[str, Any]) -> bool:
+        origin = message.get("origin")
+        if source is not None:
+            return origin == source
+        if kind == "question":
+            return origin not in {TRIAGE_ORIGIN, "strict_multi_choice", "need_choice", "action_consent", "strict_approval_inquiry"}
+        if kind == "rejection":
+            return origin not in {"access_limit_verified", "access_level_mismatch"}
+        if kind == "result":
+            return origin not in {"strict_unlock_not_needed", "strict_approval_inquiry", "strict_fact_read"}
+        return True
+
     mine = [m for m in conversation if m.get("role") == "assistant" and m.get("kind") == kind
             and m.get("origin") not in {"requester_cancelled", "requester_expired"}
-            and (kind != "question" or (
-                m.get("origin") not in {"need_choice", "action_consent"} and (m.get("origin") == TRIAGE_ORIGIN) == triage
-            ))]  # fmt: skip
+            and same_source(m)]  # fmt: skip
     idx = row.ordinal - 1
     if len(conversation) >= CONVERSATION_CAP and row.total is not None:
         idx -= max(0, row.total - len(mine))
@@ -493,7 +551,10 @@ async def _stream(
                             drained = False  # tin chưa lưu: chờ lượt sau, KHÔNG phát token trước khi lưu
                             break
                     else:
-                        batch += message_events(f"{kind}:{row.ordinal}", str(message["text"]), at)
+                        # These choice cards are rendered atomically from the authenticated ticket GET.
+                        # Streaming raw partial commands/ACL ids would display unparsed technical text.
+                        if message.get("origin") not in {"strict_multi_choice", "smart_scope_hint", "strict_approval_inquiry"}:
+                            batch += message_events(f"{kind}:{row.ordinal}", str(message["text"]), at)
             stalled_at = None
             todo = batch[skip:]
             skip = 0

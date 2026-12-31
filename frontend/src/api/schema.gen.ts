@@ -1895,6 +1895,11 @@ export interface components {
              * @default false
              */
             can_follow_up: boolean;
+            /**
+             * Strict Can Withdraw
+             * @default false
+             */
+            strict_can_withdraw: boolean;
             /** Handling */
             handling?: components["schemas"]["HandlingView"][] | null;
             /** Settled */

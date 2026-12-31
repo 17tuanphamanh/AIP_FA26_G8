@@ -65,7 +65,7 @@ NV003 = RequesterContext(
 F_LAP0417_OTHER: dict[str, FactValue] = {"device_registered": True, "device_owner_is_requester": False}  # của nv002
 F_LAP9999_NONE: dict[str, FactValue] = {"device_registered": False, "device_owner_is_requester": False}  # không tồn tại
 F_PC0977_OTHER: dict[str, FactValue] = {"device_registered": False, "device_owner_is_requester": False}  # nv001 hỏi máy nv002
-REG_OWN: dict[str, FactValue] = {"device_registered": True, "device_owner_is_requester": True}
+REG_OWN: dict[str, FactValue] = {"device_registered": True, "device_owner_is_requester": True, "cert_status": "valid"}
 UNREG_OWN: dict[str, FactValue] = {"device_registered": False, "device_owner_is_requester": True}
 
 

@@ -22,7 +22,11 @@ from typing import Any, Final, Literal
 
 from langgraph.types import StateSnapshot
 
-from app.domain.requester_choice import read_action_consent, read_need_choice
+from app.domain.requester_choice import (
+    StrictActionConsent,
+    read_action_consent,
+    read_need_choice,
+)
 from app.domain.states import (
     S_ASSESSING,
     S_CLARIFYING,
@@ -35,7 +39,7 @@ from app.graph.runner import Runner, RunResult
 # Node chờ → (trạng thái lúc chờ, bước ghi audit, loại sự kiện hợp lệ) — P1 mục 6.
 WAITS: Final[Mapping[str, tuple[str, str, frozenset[str]]]] = {
     "clarify_wait": (S_CLARIFYING, "B11", frozenset({"user_reply", "timeout"})),
-    "approval_wait": (S_PENDING_APPROVAL, "B16", frozenset({"approved", "rejected", "timeout"})),
+    "approval_wait": (S_PENDING_APPROVAL, "B16", frozenset({"approved", "rejected", "timeout", "requester_abort"})),
     "confirm_wait": (S_CONFIRMING, "B19", frozenset({"confirmed", "unresolved", "timeout"})),
     "parent_reply_wait": (S_CONFIRMING, "B5", frozenset({"reply", "timeout"})),
     # D-104 R2: chờ ở trạng thái ĐANG XỬ LÝ → bên gọi phải truyền `wait_node`. Không nhận `timeout`: quá hạn không chạy đồ thị (R2-a).
@@ -139,6 +143,12 @@ async def _guard(
                 event_kind="timeout", source=source, extra={"reason": "stale_wait"},
             )  # fmt: skip
             raise LateEvent(ticket_id, expected_status, status)
+    if event.get("kind") == "requester_abort":
+        receipt = read_action_consent(snap.values.get("action_consent"))
+        if (not isinstance(receipt, StrictActionConsent) or receipt.selected != "confirmed"
+                or receipt.ticket_id != ticket_id or receipt.requester_id != event.get("actor_id")
+                or waiting != "approval_wait" or source != "user"):
+            raise InvalidEvent("Không có giao dịch Strict đang chờ hợp lệ")
     if event.get("kind") not in spec[2]:
         raise InvalidEvent(f"{waiting} không nhận sự kiện {event.get('kind')!r}")
     return snap

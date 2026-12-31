@@ -175,4 +175,9 @@ def test_templates_loaded_by_reason() -> None:
     assert by_reason["llm_layer_disabled"] == ASSESSMENT_NOTE
     # D-84 (12/11): E1 có MỘT câu riêng cho `reverse_action_requested`; mã khác (trừ E5) vẫn không có
     assert set(TEMPLATES.of("E1").next_for_l2_by_reason) == {"reverse_action_requested"}
-    assert all(not TEMPLATES.of(c.value).next_for_l2_by_reason for c in ExitCode if c not in (ExitCode.E5, ExitCode.E1))
+    # Intentional E4 scope-revision reasons: IT must not reuse the stale plan.
+    e4 = TEMPLATES.of("E4").next_for_l2_by_reason
+    assert set(e4) == {"access_revision_ambiguous", "scope_revision_ambiguous"}
+    assert all("không sử dụng" in message.lower() for message in e4.values())
+    assert all(not TEMPLATES.of(c.value).next_for_l2_by_reason
+               for c in ExitCode if c not in (ExitCode.E5, ExitCode.E1, ExitCode.E4))

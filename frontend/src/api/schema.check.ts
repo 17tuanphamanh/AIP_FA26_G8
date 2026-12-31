@@ -170,14 +170,15 @@ export type TicketViewOk = [
   Expect<Mutual<Exclude<TicketView["server_now"], undefined>, TicketGen["server_now"]>>,
   // Q13b (D-79): `can_follow_up` (backend mặc định false → openapi ghi bắt buộc) TUỲ CHỌN ở FE như `deadline` — thân cũ thiếu khoá = không có ô.
   Expect<Mutual<Exclude<TicketView["can_follow_up"], undefined>, TicketGen["can_follow_up"]>>,
+  Expect<Mutual<Exclude<TicketView["strict_can_withdraw"], undefined>, TicketGen["strict_can_withdraw"]>>,
   Expect<Mutual<keyof TicketView, keyof TicketGen>>,
   Expect<Mutual<TicketView["settled"], TicketGen["settled"]>>,
   Expect<Mutual<TicketView["display_status"], TicketGen["display_status"]>>,
   Expect<Mutual<TicketView["waiting_for"], TicketGen["waiting_for"]>>,
   Expect<
     Same<
-      Omit<TicketView, "conversation" | "children_progress" | "deadline" | "server_now" | "can_follow_up" | "settled" | "display_status">,
-      Omit<TicketGen, "conversation" | "children_progress" | "deadline" | "server_now" | "can_follow_up" | "settled" | "display_status">
+      Omit<TicketView, "conversation" | "children_progress" | "deadline" | "server_now" | "can_follow_up" | "strict_can_withdraw" | "settled" | "display_status">,
+      Omit<TicketGen, "conversation" | "children_progress" | "deadline" | "server_now" | "can_follow_up" | "strict_can_withdraw" | "settled" | "display_status">
     >
   >,
   Expect<Mutual<TicketGen, Ok200<operations["read_ticket_api_tickets__ticket_id__get"]>>>,

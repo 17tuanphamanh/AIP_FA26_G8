@@ -137,7 +137,7 @@ def test_r21_exact_and_last() -> None:
     rules = _raw_rules()
     # D-93 (soát 12/11): + R22, R23 (approval_required phần mềm) SAU R21 — R21 giữ đúng nội dung, vẫn là deny phần mềm duy nhất
     assert [r for r in rules if r["id"] == "R21"] == [R21]
-    assert [r["id"] for r in rules] == [f"R{n:02d}" for n in range(1, 24)]
+    assert [r["id"] for r in rules] == [f"R{n:02d}" for n in range(1, 25)]
     assert {r["id"] for r in rules if r["type"] == "deny"} == {"R12", "R21"}
 
 

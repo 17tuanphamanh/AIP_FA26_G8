@@ -102,12 +102,12 @@ async def test_changed_fact_stops_before_any_write(change: Callable[[SeedVpn], N
 
 
 async def test_snapshot_without_a_watched_fact_stops() -> None:
-    """Bản chụp thiếu `cert_status` mà đọc lại có → không so được với cái đã xét, chặn."""
+    """Thiếu cert_status trong bản chụp phải chặn; R20 mới chặn ngay tại kiểm lại luật."""
     env = Env(IN_HOURS)
     action = _action()
     partial = action.model_copy(update={"facts": {k: v for k, v in action.facts.items() if k != "cert_status"}})
     detail = _assert_stopped(env, await env.node(_reviewed(intended_action=partial)))
-    assert (detail["recheck"], detail["fields"]) == ("facts_changed", ["cert_status"])
+    assert detail["recheck"] == "not_approved"  # Fail-closed trước khi có thể cập nhật/thực thi.
 
 
 # ---- không đọc được / không xác nhận được --------------------------------------------------------------------------------

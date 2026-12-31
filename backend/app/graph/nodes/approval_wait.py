@@ -36,6 +36,11 @@ from app.domain.action import Action
 from app.domain.context import RequesterContext
 from app.domain.exit_codes import CloseReason, ExitCode
 from app.domain.messages import rejection_msg, rejection_text, target_phrase
+from app.domain.requester_choice import (
+    CONSENT_CANCELLED_TEXT,
+    StrictActionConsent,
+    read_action_consent,
+)
 from app.domain.states import S_ESCALATED, S_EXECUTING, S_REJECTED
 from app.graph import effects
 from app.graph.context import current_run
@@ -78,6 +83,8 @@ def make(deps: NodeDeps) -> NodeFn:
     async def approval_wait(state: Any) -> dict[str, Any]:
         ev = interrupt({"wait": "approval", "approval_id": state.get("approval_id")})
         kind = ev["kind"]
+        if kind == "requester_abort":
+            return await _withdraw_strict(state, ev)
         raw_note = ev.get("note")  # `None` ≠ "" (soát 4c S4b: che xong rỗng vẫn là ghi chú — CHECK rejected_needs_note)
         note = deps.privacy.redact_text(str(raw_note)).text if raw_note is not None else None  # [1] TQ-2
         applied, a = 0, None
@@ -106,6 +113,29 @@ def make(deps: NodeDeps) -> NodeFn:
         return await goto(
             state, S_ESCALATED, next_node="b20_audit", step="B16", event="approval_timeout",
             approval_result="timeout", exit_code=ExitCode.E6.value, audit_columns=columns, audit_detail=detail,
+        )  # fmt: skip
+
+    async def _withdraw_strict(state: Any, ev: dict[str, Any]) -> dict[str, Any]:
+        receipt = read_action_consent(state.get("action_consent"))
+        if (not isinstance(receipt, StrictActionConsent) or receipt.selected != "confirmed"
+                or receipt.ticket_id != state["ticket_id"] or receipt.requester_id != ev.get("actor_id")):
+            raise ValueError("Không có giao dịch Strict đang chờ hợp lệ")
+        if state.get("approval_id"):
+            # Reuse the existing closed status, but record requester withdrawal, not an IT decision.
+            # Do not forge a decided_by approver; B16 audit and consent_stop distinguish the source.
+            await deps.approvals.close(state["approval_id"], "rejected", current_run().clock.now(),
+                                       note="Người yêu cầu đã rút yêu cầu trước khi IT duyệt.")
+        ref = await effects.once(
+            state, "notify_user", deps.notifier.notify_user, state["ticket_id"], CONSENT_CANCELLED_TEXT, "none",
+            step="B16", sub="requester_withdrawal",
+        )
+        return await goto(
+            state, S_REJECTED, next_node="b20_audit", step="B16", event="requester_confirmation_closed",
+            action_consent=receipt.model_copy(update={"selected": "cancelled"}).model_dump(mode="json"),
+            consent_stop="cancelled", risk=None, close_reason=None, exit_code=None,
+            strict_mode_selected=None, strict_mode_receipt=None, intended_action=None, action_plan_hash=None,
+            conversation=[{**rejection_msg(CONSENT_CANCELLED_TEXT, ref), "origin": "requester_cancelled"}],
+            audit_detail={"consent": "cancelled", "strict_transaction": True, "write_calls": 0},
         )  # fmt: skip
 
     async def _rejected(

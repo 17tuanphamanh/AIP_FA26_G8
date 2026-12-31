@@ -1,6 +1,6 @@
 // t18–t20: nhãn trạng thái cho nhân viên (KH mục 5, 4.2) và nhịp polling [Chốt P10 §3.1].
 import { describe, expect, it } from "vitest";
-import type { HandlingView } from "../../api/types.ts";
+import type { HandlingView, TicketView } from "../../api/types.ts";
 import {
   BLOCKED_E0_NOTE,
   displayLabel,
@@ -12,6 +12,8 @@ import {
   POLICY_REJECTED_NOTE,
   POLL_PROCESSING_MS,
   POLL_WAITING_MS,
+  POLL_REQUESTER_CHOICE_MS,
+  requesterWaitChoice,
   pollDelay,
   REQUESTER_STOP_LABEL,
   REQUESTER_STOP_NOTE,
@@ -130,4 +132,22 @@ it("missing durable handling is unknown and recovery polling is bounded", () => 
   expect(pollDelay({ ...base, server_now: "2026-12-27T00:03:00Z" })).toBe(false);
   expect(pollDelay({ ...base, server_now: "2026-12-27T00:03:00Z", display_status: "it_waiting" })).toBe(POLL_HANDLING_MS);
   expect(finalNoteOf({ ...base, close_reason: null })).toContain("chưa có thông tin tiến độ IT");
+});
+
+
+it("chỉ tăng nhịp cho nút xác nhận/choice hiện hành, không cho tin cũ hay câu hỏi thường", () => {
+  const nonce = "0123456789ab";
+  const choice = {role:"assistant",kind:"question",origin:"need_choice",text:`Bạn muốn được hướng dẫn hay thực hiện?\nLựa chọn: HƯỚNG DẪN ${nonce} | THỰC HIỆN ${nonce}`};
+  const consent = {role:"assistant",kind:"question",origin:"action_consent",text:`Xác nhận trước khi thực hiện\nPhạm vi.\nLựa chọn: XÁC NHẬN ${nonce} | HỦY ${nonce}`};
+  const b = (over: Record<string,unknown>) => ({final_state:null,waiting_for:"clarify",conversation:[choice],...over}) as unknown as TicketView;
+  expect(POLL_REQUESTER_CHOICE_MS).toBe(2500);
+  expect(requesterWaitChoice(b({}))).toBe(true);
+  expect(requesterWaitChoice(b({conversation:[consent]}))).toBe(true);
+  expect(requesterWaitChoice(b({waiting_for:"confirm",conversation:[]}))).toBe(true);
+  expect(requesterWaitChoice(b({final_state:"S_RESOLVED"}))).toBe(false);
+  expect(requesterWaitChoice(b({waiting_for:"approval"}))).toBe(false);
+  expect(requesterWaitChoice(b({waiting_for:null}))).toBe(false);
+  expect(requesterWaitChoice(b({conversation:[choice,{role:"user",text:"Đã chọn"}]}))).toBe(false);
+  expect(requesterWaitChoice(b({conversation:[{role:"assistant",kind:"question",text:"Bạn nhập mã máy"}]}))).toBe(false);
+  expect(requesterWaitChoice(undefined)).toBe(false);
 });

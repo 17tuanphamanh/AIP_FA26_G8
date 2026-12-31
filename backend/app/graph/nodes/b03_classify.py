@@ -82,6 +82,7 @@ from app.domain.intents import ANSWER_ONLY_INTENTS
 from app.domain.messages import (
     duplicate_msg,
     followup_note,
+    question_msg,
     triage_msg,
     triage_question,
 )
@@ -89,7 +90,23 @@ from app.domain.personal_account import personal_account_mentioned
 from app.domain.reverse_action import reverse_action_kind
 from app.domain.slots import audit_dropped, phrase_in_text, sanitize_slots
 from app.domain.states import S_CLARIFYING, S_CLASSIFYING, S_DIAGNOSING, S_ESCALATED
+from app.domain.strict_multi import (
+    StrictMultiChoice,
+    StrictMultiOption,
+    multi_options,
+    option_agrees,
+    read_strict_multi_choice,
+)
+from app.domain.strict_read_inquiry import (
+    only_vpn_status,
+    quote_model_agrees,
+    quoted_approval_product,
+    separate_negated_account_span,
+    separate_positive_vpn_span,
+)
+from app.domain.strict_scope import potential_write, strict_enabled
 from app.domain.target import requester_id_of, target_check
+from app.domain.write_scope import guidance_request, negated_selected_action
 from app.graph import effects
 from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
@@ -127,6 +144,13 @@ def make(deps: NodeDeps) -> NodeFn:
     known = deps.slots.declared_names
 
     async def b03_classify(state: Any) -> dict[str, Any]:
+        out = await _entry(state)
+        if strict_enabled(state, deps.strict_requester_transactions):
+            # Every new classification invalidates a prior mode selection.
+            out.update(strict_transaction_required=True, strict_mode_selected=None, strict_mode_receipt=None, strict_fact_read_phase=None)
+        return out
+
+    async def _entry(state: Any) -> dict[str, Any]:
         loops = int(state.get("reasoning_loops") or 0) + 1
         info = _point1()
         info["follows_ticket"] = state.get("follows_ticket_id") is not None
@@ -174,6 +198,25 @@ def make(deps: NodeDeps) -> NodeFn:
         if merged:
             info["deduplicated_intents"] = merged
         in_scope = [i for i in intents if i.type != "out_of_scope"]
+        if state.get("strict_multi_choice") is not None:
+            chosen = read_strict_multi_choice(state["strict_multi_choice"])
+            option = chosen.selected_option() if chosen is not None else None
+            owner = requester_id_of(state)
+            # Re-screened segment must classify to exactly its independent proof.
+            # A changed classifier result cannot create another prompt or child.
+            if (chosen is None or option is None or not chosen.selected_matches(
+                    ticket_id=state["ticket_id"], requester_id=owner,
+                    source=str(state.get("redacted_request") or ""), now=current_run().clock.now())
+                    or len(out.intents) != 1 or len(in_scope) != 1 or option.intent not in deps.enabled_intents
+                    or not option_agrees(option, in_scope[0].model_dump(), spec=deps.slots.intents[option.intent],
+                                         requester=owner, prefixes=deps.slots.device_prefixes,
+                                         threshold=deps.constants.TAU_INTENT)):
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B3", event="strict_multi_choice_changed",
+                    exit_code=ExitCode.E4.value, escalation_reason_detail="scope_revision_ambiguous",
+                    audit_detail={**info, "mode": "strict_multi_choice", "outcome": "reclassification_changed"},
+                    reasoning_loops=loops, strict_multi_choice=None,
+                )  # fmt: skip
         if not _splits(intents, text):  # Q-T20b-12: lần trước đã tách (con 1 đã tạo) mà lần này không → không đi tiếp đường khác
             first = child_id(state["ticket_id"], 1)
             if await effects.peek(state, "child_create", step="B5", sub=first) is not None:
@@ -182,10 +225,73 @@ def make(deps: NodeDeps) -> NodeFn:
             return await _ask_triage(state, "no_intent", loops, info)
         if not in_scope:
             return await _out_of_scope(state, loops, info)
-        if (kind := reverse_action_kind(text, {i.type for i in in_scope})) is not None:  # D-84: thao tác ngược → người, không hành động
+        # Only an entire bounded read-only speech act with independent classifier agreement
+        # may bypass the unsupported-action stop; this does not authorize any write.
+        source = str(state.get("redacted_request") or "")
+        read_only = False
+        if (strict_enabled(state, deps.strict_requester_transactions)
+                and len(out.intents) == len(intents) == len(in_scope)
+                and not state.get("parent_ticket_id") and not state.get("triage") and not state.get("followup_round")
+                and (state.get("ctx_flags") or {}).get("target_is_other", False) is False
+                and all(item.type in deps.enabled_intents and item.confidence >= deps.constants.TAU_INTENT
+                        and bool(item.span.strip()) and phrase_in_text(item.span, text) for item in in_scope)):
+            if len(in_scope) == 1:
+                item = in_scope[0]
+                if item.type == "vpn" and item.action_hint == "check_vpn_status" and not item.slots and only_vpn_status(source):
+                    read_only = True
+                elif item.type == "software" and (product := quoted_approval_product(source)) is not None:
+                    read_only = quote_model_agrees(product, item.slots, item.action_hint)
+            elif len(in_scope) == 2 and only_vpn_status(source):
+                # A literal negated clause is not a requested action. Only discard
+                # the separate no-action/no-slot classifier item, never a write.
+                account = [i for i in in_scope if i.type == "account" and i.action_hint is None and not i.slots
+                           and separate_negated_account_span(source, i.span)]
+                vpn = [i for i in in_scope if i.type == "vpn" and i.action_hint == "check_vpn_status" and not i.slots
+                       and separate_positive_vpn_span(source, i.span)]
+                if len(account) == len(vpn) == 1:
+                    first = child_id(state["ticket_id"], 1)
+                    if await effects.peek(state, "child_create", step="B5", sub=first) is not None:
+                        raise SplitChanged("B3 read-only selection conflicts with existing split")
+                    in_scope = intents = vpn
+                    info["negated_nonaction_discarded"] = True
+                    read_only = True
+        if read_only:
+            info["bounded_read_only_inquiry"] = True
+        elif (kind := reverse_action_kind(text, {i.type for i in in_scope})) is not None:  # D-84
             return await _reverse_action(state, kind, loops, info)
+        # A negative instruction can precede an affirmative one. Do not let a raw
+        # action label (or later diagnosis) execute the explicitly negated action.
+        if not read_only and any(negated_selected_action(text, i.type, i.action_hint or i.slots.get("action")) for i in in_scope):
+            return await _reverse_action(state, "negate", loops, info)
         if personal_account_mentioned(text, {i.type for i in in_scope}):  # 12/11: "Gmail cá nhân" → không đặt lại email CÔNG TY
             info["personal_account"] = True
+            return await _out_of_scope(state, loops, info)
+        if (len(intents) >= 2 and strict_enabled(state, deps.strict_requester_transactions)
+                and any(potential_write(i.type, {**i.slots, "action": i.action_hint or i.slots.get("action")})
+                        or i.confidence < deps.constants.TAU_INTENT for i in in_scope)):
+            # Offer one choice only for two independently proven full self-actions.
+            # Anything mixed, ambiguous or not enabled keeps the prior safe stop.
+            if (len(out.intents) == len(intents) == len(in_scope) == 2 and not guidance_request(state)
+                    and not state.get("parent_ticket_id") and not state.get("triage") and not state.get("followup_round")
+                    and (state.get("ctx_flags") or {}).get("target_is_other", False) is False
+                    and all(i.type in deps.enabled_intents for i in in_scope)):
+                options = multi_options(
+                    str(state.get("redacted_request") or ""), [i.model_dump() for i in in_scope],
+                    specs=deps.slots.intents, requester=requester_id_of(state),
+                    prefixes=deps.slots.device_prefixes, threshold=deps.constants.TAU_INTENT,
+                )
+                if options is not None:
+                    return await _ask_strict_multi(state, options, loops, info)
+            # No delegated write child may inherit a guessed or stale parent mode.
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B3", event="strict_multi_single_required",
+                exit_code=ExitCode.E4.value, escalation_reason_detail="scope_revision_ambiguous",
+                audit_detail={**info, "mode": "strict_multi_single_required"}, reasoning_loops=loops,
+            )  # fmt: skip
+        if len(intents) >= 2 and guidance_request(state):
+            # Child spans can omit the parent-level self-service/policy constraint.
+            # B5 has no info-only child flow; never turn these into write tickets.
+            info["guidance_multi"] = True
             return await _out_of_scope(state, loops, info)
         if len(intents) >= 2:  # Q-3f-6: MỌI ý (vpn + ngoài phạm vi = 2 ý) — T20b: phán từng ý → B5 tách ticket con
             return await _split(state, intents, text, loops, info)
@@ -302,6 +408,36 @@ def make(deps: NodeDeps) -> NodeFn:
             triage="waiting", conversation=[triage_msg(text, ref)], reasoning_loops=loops,
         )  # fmt: skip
 
+    async def _ask_strict_multi(state: Any, options: tuple[StrictMultiOption, StrictMultiOption], loops: int, info: dict[str, Any]) -> dict[str, Any]:
+        run = current_run()
+        owner = requester_id_of(state)
+        deadline = run.clock.now() + timedelta(hours=deps.constants.CLARIFY_TIMEOUT_HOURS)
+        pending = StrictMultiChoice.open(state["ticket_id"], owner, run.turn_id, deadline,
+                                         str(state["redacted_request"]), options)
+        question = pending.prompt()
+        notification = "Bạn có hai việc. Mở yêu cầu để chọn một việc."
+        # Keep the exact source and nonce inside the authenticated ticket conversation.
+        if deps.output_guard.violation(question) is not None or deps.output_guard.violation(notification) is not None:
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B3", event="strict_multi_output_block",
+                exit_code=ExitCode.E3.value, escalation_reason_detail="output_guard_block",
+                audit_detail={**info, "mode": "strict_multi_choice"}, reasoning_loops=loops,
+            )  # fmt: skip
+        ref = await effects.once(
+            state, "notify_user", deps.notifier.notify_user, state["ticket_id"], notification, "answer",
+            step="B3", sub="strict_multi_choice",
+        )  # fmt: skip
+        await effects.once(
+            state, "deadline_set", deps.deadlines.set, state["ticket_id"], "clarify", deadline, run.turn_id,
+            step="B3", sub="strict_multi_choice",
+        )  # fmt: skip
+        return await goto(
+            state, S_CLARIFYING, next_node="clarify_wait", step="B3", event="strict_multi_choice_asked",
+            audit_detail={**info, "mode": "strict_multi_choice", "option_count": 2},
+            strict_multi_choice=pending.model_dump(mode="json"), reasoning_loops=loops,
+            conversation=[{**question_msg(question, ref), "origin": "strict_multi_choice"}],
+        )  # fmt: skip
+
     async def _duplicate_notice(state: Any, intent: str, info: dict[str, Any]) -> dict[str, Any]:
         """M1 — trả phần cập nhật state (`conversation` một tin) hoặc {}; ghi `info["duplicate_of"]` khi có ticket trùng."""
         requester = requester_id_of(state)
@@ -387,6 +523,8 @@ def make(deps: NodeDeps) -> NodeFn:
             "span": it.span if span_ok else None, "slots": {}, "facts": {}, "conversation": [], "clarification_turns": 0,
             "off_topic_streak": 0, "reasoning_loops": loops, "is_parent": False, "children": [],
         }  # fmt: skip
+        if strict_enabled(state, deps.strict_requester_transactions):
+            seed.update(strict_transaction_required=True, strict_mode_selected=None, strict_mode_receipt=None)
         if verdict != "out_of_scope":
             seed.update(intent=it.type, intent_confidence=it.confidence)
         if verdict != RUNNABLE:

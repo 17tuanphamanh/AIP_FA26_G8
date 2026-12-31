@@ -227,7 +227,7 @@ NODE_CALL_SITES: dict[tuple[str, str], int] = {
     ("b17_execute.py", "directory.call"): 1,  # 3h: kiểm lại người (ad_get_user, B17_RECHECK — 2 người song song, một điểm gọi)
     # Phase 4 4b P3: B15 tra người duyệt + chuỗi quản lý (ad_get_user, B15_APPROVER — qua memo, một điểm gọi). B17 P13 thêm người
     # đã duyệt vào CÙNG gather — vẫn một điểm gọi.
-    ("b15_prepare_approval.py", "directory.call"): 1,
+    ("b15_prepare_approval.py", "directory.call"): 2,  # one extra strict-only preapproval fresh read site
 }
 PORTS = frozenset({"llm", "rag", "directory", "ml", "executor"})
 

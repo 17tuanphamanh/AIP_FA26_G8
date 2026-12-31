@@ -89,6 +89,9 @@ def combine_triage(original: str, reply: str, limit: int = TEXT_MAX) -> tuple[st
     return (f"…{tail}\n{reply}" if tail else reply), True
 
 
+FOLDER_PICK_QUESTION: Final = "Bạn muốn gia hạn quyền ở thư mục nào? Hãy gửi đúng đường dẫn nhé."
+
+
 def last_question(state: Any) -> str:
     """Chữ của tin `question` CUỐI trong `conversation` — đúng bản đã gửi người dùng (B11 chỉ ghi tin sau scrub + output guard; ngoài B11
     chỉ B3 tạo tin `question` — câu hỏi phân loại cố định, Q1). Không có → "" (không lấy tin người dùng hay tin khác thay). Dùng cho
@@ -96,6 +99,8 @@ def last_question(state: Any) -> str:
     này, để câu hỏi phân loại không thành "câu B11 vừa hỏi")."""
     for msg in reversed(list(state.get("conversation") or [])):
         if msg.get("role") == "assistant" and msg.get("kind") == "question":
+            if msg.get("origin") == "own_folder_hint":
+                return FOLDER_PICK_QUESTION  # danh sách quyền không được đưa vào prompt trích slot
             return str(msg.get("text") or "")
     return ""
 
@@ -292,7 +297,7 @@ def _perm_list(rows: Sequence[PermRow], *, expired: bool) -> str:
     )
 
 
-def _permissions_text(who: str, rows: Sequence[PermRow], today: date | None) -> str:
+def permissions_text(who: str, rows: Sequence[PermRow], today: date | None) -> str:
     """Kiểm thử 17/11: quyền đã quá ngày hết hạn KHÔNG nằm trong "hiện có" — tách câu riêng "đã hết hạn" (ngày hôm nay theo giờ làm
     việc, B17 truyền vào; None = không biết hôm nay → giữ dáng cũ)."""
     shown = [r for r in rows if RESOURCE_PATH.fullmatch(r[0]) and r[1] in PERMISSION_LEVELS][:MAX_PERMISSION_ROWS]
@@ -330,7 +335,7 @@ def _new_action_text(
         if rows is None:
             return (f"Mình chưa đọc được danh sách quyền truy cập của {who}. "
                     "Bạn liên hệ IT để kiểm lại rồi xác nhận giúp mình nhé.")  # fmt: skip
-        return f"{_permissions_text(who, rows, today)} {confirm_view}"
+        return f"{permissions_text(who, rows, today)} {confirm_view}"
     if action.type == "grant_permission":
         level = _out(outputs, "level")
         level = PERMISSION_LEVEL_TEXT.get(level or "", level)
@@ -609,6 +614,7 @@ APPROVAL_REASONS: Final[Mapping[str, str]] = {
     "R19": "bạn đang trong thời gian thử việc",
     "R22": "máy cần cài chưa đăng ký",
     "R23": "phần mềm thuộc danh mục phải duyệt",
+    "R24": "đây là yêu cầu cấp quyền mới vào thư mục phòng ban của bạn",
 }  # fmt: skip
 APPROVAL_PENDING_REASON_TAIL: Final = (
     "cần được duyệt theo quy định của công ty vì {reason}. Mình đã gửi phiếu duyệt; có kết quả mình báo bạn tại đây."

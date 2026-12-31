@@ -24,7 +24,7 @@ _ROUTES: Final[dict[str, tuple[str, ...]]] = {
     "b06_diagnose": ("b08_retrieve", "b11_slots"),
     "b08_retrieve": ("b10_route",),
     "b10_route": ("b11_slots", "confirm_wait"),
-    "b11_slots": ("b12_assess", "clarify_wait", "b06_diagnose"),
+    "b11_slots": ("b12_assess", "clarify_wait", "b06_diagnose", "confirm_wait", "b11_slots"),  # strict verified no-op / fresh proposal recheck
     "clarify_wait": ("b11_slots", "b06_diagnose", "b02_screen"),  # Q1 (D-75): trả lời câu hỏi phân loại → B2 sàng lọc câu ghép
     "b12_assess": ("b17_execute", "b15_prepare_approval"),
     "b15_prepare_approval": ("approval_wait",),
@@ -62,7 +62,8 @@ def routes_for(*, risk_review: bool = False) -> Mapping[str, frozenset[str]]:
     routes = {
         **ROUTES,
         "b10_route": ROUTES["b10_route"] | {"clarify_wait"},
-        "clarify_wait": ROUTES["clarify_wait"] | {"b10_route"},
+        "b11_slots": ROUTES["b11_slots"] | {"b10_route"},  # one-shot read-only no-op fallback
+        "clarify_wait": ROUTES["clarify_wait"] | {"b10_route", "clarify_wait", "confirm_wait"},  # guarded read-only inquiry completion
         "b12_assess": ROUTES["b12_assess"] | {"clarify_wait"},
     }
     if not risk_review:

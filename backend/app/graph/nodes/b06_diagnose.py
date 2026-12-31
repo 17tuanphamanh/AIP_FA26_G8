@@ -34,6 +34,10 @@ from app.core.turn_budget import TurnBudgetExceeded
 from app.domain.exit_codes import ExitCode
 from app.domain.intents import ANSWER_ONLY_INTENTS
 from app.domain.states import S_ESCALATED, S_RETRIEVING
+from app.domain.strict_scope import (
+    foreign_personal_account_read_blocked,
+    strict_enabled,
+)
 from app.domain.target import DEVICE_INTENTS
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
@@ -88,6 +92,13 @@ def make(deps: NodeDeps) -> NodeFn:
         if intent != "vpn" and module is None:  # B3 chỉ cho qua intent đã bật — intent không có bộ chẩn đoán là bug → E9
             raise ValueError(f"b06_diagnose không có bộ chẩn đoán cho intent {intent!r}")
         requester = state["requester_context"].user_id
+        if strict_enabled(state, deps.strict_requester_transactions) and foreign_personal_account_read_blocked(state, slots):
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B6", event="foreign_account_read_blocked",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="foreign_account_privacy",
+                audit_detail={**_point2([], device_id=device_id, rediagnose=rediag), "private_reads": 0},
+                reasoning_loops=loops, strict_transaction_required=True, intended_action=None,
+            )  # fmt: skip
         calls = vpn.calls(requester, device_id) if module is None else module.calls(requester, slots)
         point2 = _point2([t for t, _ in calls], device_id=device_id, rediagnose=rediag)
         try:

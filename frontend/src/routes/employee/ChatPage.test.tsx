@@ -711,3 +711,305 @@ it("denial marker cannot block a different ticket identity", async () => {
     await screen.findByText("Câu mới được phép đọc");
   } finally { page.done(); }
 });
+
+describe("Strict: người gửi có thể hủy yêu cầu đang chờ IT duyệt", () => {
+  const pending = (over: Partial<TicketView> = {}) => view({
+    status: "S_PENDING_APPROVAL", waiting_for: "approval", conversation: [], ...over,
+  });
+
+  it("chỉ gửi một tin hủy, không tự duyệt và không mở ô nhập tùy ý", async () => {
+    let withdrawn = false;
+    const posts: { url: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (init.method === "POST") {
+        posts.push({ url, body: JSON.parse(String(init.body)) });
+        withdrawn = true;
+        return json(202, { ticket_id: ID, status: "accepted", notices: [] });
+      }
+      if (url !== `/api/tickets/${ID}`) return json(404, { detail: "not_found" });
+      return json(200, pending(withdrawn
+        ? { status: "S_REJECTED", final_state: "S_REJECTED", waiting_for: null, strict_can_withdraw: false }
+        : { strict_can_withdraw: true }));
+    }));
+    const client = new QueryClient();
+    const page = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/chat/${ID}`]}>
+          <Routes><Route path="/chat/:ticketId" element={<ChatRoute />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    try {
+      const withdraw = await screen.findByRole("button", { name: "Hủy yêu cầu này" });
+      expect((screen.getByLabelText("Tin nhắn") as HTMLTextAreaElement).disabled).toBe(true);
+      fireEvent.click(withdraw);
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]).toStrictEqual({ url: `/api/tickets/${ID}/messages`, body: { text: "HỦY YÊU CẦU" } });
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Hủy yêu cầu này" })).toBeNull());
+    } finally {
+      page.unmount();
+      client.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([undefined, false])("chế độ cũ (%s) không hiện nút hủy", async (strict_can_withdraw) => {
+    const page = mountTicket(() => json(200, pending({ strict_can_withdraw })));
+    try {
+      await screen.findByText("Yêu cầu cần IT duyệt trước khi thực hiện.");
+      expect(screen.queryByRole("button", { name: "Hủy yêu cầu này" })).toBeNull();
+    } finally {
+      page.done();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("không hiện nút hủy chỉ vì nhãn trạng thái cũ còn approval", async () => {
+    const page = mountTicket(() => json(200, pending({
+      waiting_for: null, display_status: "approval", strict_can_withdraw: true,
+    })));
+    try {
+      await screen.findByText("Yêu cầu cần IT duyệt trước khi thực hiện.");
+      expect(screen.queryByRole("button", { name: "Hủy yêu cầu này" })).toBeNull();
+    } finally {
+      page.done();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Lựa chọn mục đích: đặt ngay dưới câu hỏi hiện tại", () => {
+  const nonce = "0123456789ab";
+  const mode = { role: "assistant", kind: "question", origin: "need_choice",
+    text: `Bạn muốn được hướng dẫn hay thực hiện?\nLựa chọn: HƯỚNG DẪN ${nonce} | THỰC HIỆN ${nonce}`, needs: "answer" };
+
+  it.each([
+    ["Hướng dẫn", "HƯỚNG DẪN"],
+    ["Thực hiện", "THỰC HIỆN"],
+  ])("%s: thẻ nằm cùng câu hỏi, không tự chọn, gửi đúng nonce một lần", async (label, command) => {
+    const posts: unknown[] = [];
+    let replied = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (url === `/api/tickets/${ID}/messages` && init.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        replied = true;
+        return json(202, { ticket_id: ID, status: "accepted", notices: [] });
+      }
+      if (url === `/api/tickets/${ID}`) return json(200, replied
+        ? view({ status: "S_DIAGNOSING", waiting_for: null, conversation: [mode, { role: "user", text: label }] })
+        : view({ conversation: [mode] }));
+      return json(404, { detail: "not_found" });
+    }));
+    const client = new QueryClient();
+    const page = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/chat/${ID}`]}>
+          <Routes><Route path="/chat/:ticketId" element={<ChatRoute />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    try {
+      const question = await screen.findByText("Bạn muốn được hướng dẫn hay thực hiện?");
+      const group = screen.getByRole("group", { name: "Lựa chọn của bạn" });
+      expect(question.closest('[data-kind="question"]')?.contains(group)).toBe(true);
+      expect(screen.getAllByTestId("requester-mode-options")).toHaveLength(1);
+      const guide = screen.getByRole("button", { name: "Hướng dẫn" });
+      const action = screen.getByRole("button", { name: "Thực hiện" });
+      expect(guide.getAttribute("aria-pressed")).not.toBe("true");
+      expect(action.getAttribute("aria-pressed")).not.toBe("true");
+      expect(document.getElementById(guide.getAttribute("aria-describedby")!)?.textContent).toBe("Xem cách tự xử lý.");
+      expect(document.getElementById(action.getAttribute("aria-describedby")!)?.textContent).toBe("Nhờ hệ thống xử lý.");
+      expect(posts).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      await waitFor(() => expect(posts).toStrictEqual([{ text: `${command} ${nonce}` }]));
+      await waitFor(() => expect(screen.queryByTestId("requester-mode-options")).toBeNull());
+      expect(screen.getByText("Bạn muốn được hướng dẫn hay thực hiện?")).toBeTruthy();
+    } finally {
+      page.unmount(); client.clear(); vi.unstubAllGlobals();
+    }
+  });
+
+  it("preview xác nhận nằm ngay trong thẻ riêng; câu hỏi mode cũ không có nút", async () => {
+    const preview = { role: "assistant", kind: "question", origin: "action_consent", needs: "answer",
+      text: `Xác nhận trước khi thực hiện\nXem thao tác AD.\nLựa chọn: XÁC NHẬN ${nonce} | HỦY ${nonce}` };
+    const page = mountTicket(() => json(200, view({ conversation: [mode, { role: "user", text: "Thực hiện" }, preview] })));
+    try {
+      const confirmation = await screen.findByRole("button", { name: "Đúng, thực hiện" });
+      expect(screen.queryByTestId("requester-mode-options")).toBeNull();
+      expect(screen.getByRole("button", { name: "Không đúng, hủy" })).toBeTruthy();
+      expect(confirmation.closest('[data-testid="requester-confirmation-preview"]')).toBeTruthy();
+      expect(screen.getAllByTestId("requester-confirmation-actions")).toHaveLength(1);
+    } finally { page.done(); vi.unstubAllGlobals(); }
+  });
+});
+
+describe("Thẻ preview: xác nhận và hủy gửi đúng nonce, không tự thực hiện", () => {
+  const nonce = "0123456789ab";
+  const lead = "Xác nhận trước khi thực hiện\nCấp quyền full trong 30 ngày cho nv001 tại thư mục finance/public-reports.\nNgười yêu cầu: nv001. Sau xác nhận, hệ thống còn phải xin IT duyệt; chưa tự thực hiện.\nChưa có thao tác nào được thực hiện. Nếu thông tin không đúng, hãy hủy và tạo yêu cầu mới.";
+  const preview = { role: "assistant", kind: "question", origin: "action_consent", needs: "answer", text: `${lead}\nLựa chọn: XÁC NHẬN ${nonce} | HỦY ${nonce}` };
+  it.each([["Đúng, thực hiện", "XÁC NHẬN"], ["Không đúng, hủy", "HỦY"]])("%s", async (label, command) => {
+    const posts: unknown[] = []; let replied = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (url === `/api/tickets/${ID}/messages` && init.method === "POST") {
+        posts.push(JSON.parse(String(init.body))); replied = true; return json(202, { ticket_id: ID, status: "accepted", notices: [] });
+      }
+      if (url === `/api/tickets/${ID}`) return json(200, replied
+        ? view({ status: "S_DIAGNOSING", waiting_for: null, conversation: [preview, { role: "user", text: label }] })
+        : view({ conversation: [preview] }));
+      return json(404, { detail: "not_found" });
+    }));
+    const client = new QueryClient();
+    const page = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/chat/${ID}`]}><Routes><Route path="/chat/:ticketId" element={<ChatRoute />} /></Routes></MemoryRouter></QueryClientProvider>);
+    try {
+      const card = await screen.findByTestId("requester-confirmation-preview");
+      expect(card.getAttribute("data-canonical-lead")).toBe(lead);
+      expect(screen.getByText("Toàn quyền (full)")).toBeTruthy();
+      expect(screen.getByText("Bước tiếp theo: IT phê duyệt")).toBeTruthy();
+      expect(screen.getByText("finance/public-reports")).toBeTruthy();
+      const button = screen.getByRole("button", { name: label });
+      expect(card.contains(button)).toBe(true);
+      expect(posts).toHaveLength(0);
+      fireEvent.click(button);
+      await waitFor(() => expect(posts).toStrictEqual([{ text: `${command} ${nonce}` }]));
+      await waitFor(() => expect(screen.queryByTestId("requester-confirmation-actions")).toBeNull());
+      expect(card).toBeTruthy();
+    } finally { page.unmount(); client.clear(); vi.unstubAllGlobals(); }
+  });
+});
+
+describe("Strict smart choice in active chat", () => {
+  const nonce="0123456789ab";
+  const multi={role:"assistant",kind:"question",origin:"strict_multi_choice",text:`Bạn gửi hai việc. Chỉ chọn một việc cho yêu cầu này; việc còn lại cần tạo yêu cầu mới. Chưa thực hiện thao tác nào.\n1. Đặt lại mật khẩu AD\n2. cài Zoom trên máy LAP-0342\nChọn: CHỌN 1 ${nonce} | CHỌN 2 ${nonce}`};
+  const device={role:"assistant",kind:"question",origin:"smart_scope_hint",text:"Mình đã tra thiết bị thuộc tài khoản của bạn. Chọn số để xác định máy:\n1. LAP-0417 (đã đăng ký)\n2. PC-0977 (chưa đăng ký)\nTrả lời bằng số hoặc nhập giá trị chính xác theo mẫu bên dưới.\nChỉ bổ sung thông tin còn thiếu theo mẫu; không đổi thông tin cũ.\nMã máy: LAP-1234\nCó thể chỉ nhập một giá trị đúng.\nMuốn đổi yêu cầu: tạo yêu cầu mới."};
+  it.each([
+    [multi,"Chọn 2: cài Zoom trên máy LAP-0342",`CHỌN 2 ${nonce}`,false],
+    [device,"Chọn 1: Máy có mã kết thúc 0417, đã đăng ký","1",true],
+    [device,null,"Mã máy: LAP-0417",true],
+  ] as const)("only sends exact selection or manual input; hides stale controls", async (question,label,command,manual) => {
+    const posts:unknown[]=[]; let sent=false;
+    vi.stubGlobal("fetch",vi.fn(async (url:string, init:RequestInit={}) => {
+      if(url===`/api/tickets/${ID}/messages` && init.method==="POST"){
+        posts.push(JSON.parse(String(init.body))); sent=true;
+        return json(202,{ticket_id:ID,status:"accepted",notices:[]});
+      }
+      if(url===`/api/tickets/${ID}`) return json(200,sent?view({status:"S_DIAGNOSING",waiting_for:null,conversation:[question,{role:"user",text:"Đã chọn"}]}):view({conversation:[question]}));
+      return json(404,{detail:"not_found"});
+    }));
+    const client=new QueryClient();
+    const page=render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/chat/${ID}`]}><Routes><Route path="/chat/:ticketId" element={<ChatRoute/>}/></Routes></MemoryRouter></QueryClientProvider>);
+    try{
+      const card=await screen.findByTestId("requester-scope-options");
+      expect(card.closest('[data-kind="question"]')).toBeTruthy();
+      expect(screen.queryByLabelText("Trả lời")!==null).toBe(manual);
+      expect(posts).toHaveLength(0);
+      if(label) fireEvent.click(screen.getByRole("button",{name:label}));
+      else {fireEvent.change(screen.getByLabelText("Trả lời"),{target:{value:command}});fireEvent.click(screen.getByRole("button",{name:"Gửi"}));}
+      await waitFor(()=>expect(posts).toStrictEqual([{text:command}]));
+      await waitFor(()=>expect(screen.queryAllByRole("button",{name:/^Chọn [12]:/})).toHaveLength(0));
+    }finally{page.unmount();client.clear();vi.unstubAllGlobals();}
+  });
+});
+
+
+describe("Business UX: feedback không phải rào cản hỏi việc khác", () => {
+  it.each([
+    ["answer", "câu trả lời đủ thông tin"],
+    ["result", "kết quả đáp ứng yêu cầu"],
+  ])("%s: copy đúng bản chất, có link hỏi khác không tự đánh giá", async (kind, hint) => {
+    const page=mountTicket(()=>json(200,view({status:"S_CONFIRMING",waiting_for:"confirm",conversation:[{role:"assistant",kind,text:"Thông tin cung cấp"}]})));
+    try {
+      await screen.findByText("Thông tin cung cấp");
+      expect(screen.getByText(new RegExp(hint))).toBeTruthy();
+      const other=screen.getByRole("link",{name:"Hỏi câu khác (tạo yêu cầu mới)"});
+      expect(other.getAttribute("href")).toBe("/chat");
+      expect(screen.getByRole("button",{name:"Đã ổn"})).toBeTruthy();
+      expect(screen.getByRole("button",{name:"Chưa ổn"})).toBeTruthy();
+      expect(screen.queryByRole("button",{name:"Gửi"})).toBeNull();
+      fireEvent.click(other);
+      expect(vi.mocked(fetch).mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+    }finally{page.done();}
+  });
+  it("ticket đóng + can_follow_up mới giải thích rõ yêu cầu liên quan",async()=>{
+    const page=mountTicket(()=>json(200,view({status:"S_RESOLVED",final_state:"S_RESOLVED",waiting_for:null,can_follow_up:true})));
+    try{
+      await screen.findByText("Bạn có thể hỏi tiếp ở ô bên dưới. Hệ thống sẽ tạo một yêu cầu mới có liên quan; yêu cầu đã đóng được giữ nguyên.");
+      expect(screen.getByLabelText(FOLLOW_UP_LABEL)).toBeTruthy();
+    }finally{page.done();}
+  });
+});
+
+
+it("verified fact read uses information feedback wording, unknown result stays neutral",async()=>{
+  const page=mountTicket(()=>json(200,view({status:"S_CONFIRMING",waiting_for:"confirm",conversation:[{role:"assistant",kind:"result",origin:"strict_fact_read",text:"Thông tin đã kiểm tra"}]})));
+  try{
+    await screen.findByText("Câu trả lời trên đã đủ thông tin bạn cần chưa?");
+    expect(screen.queryByText("Kết quả trên đã đáp ứng yêu cầu của bạn chưa?")).toBeNull();
+    expect(screen.getByRole("link",{name:"Hỏi câu khác (tạo yêu cầu mới)"})).toBeTruthy();
+    expect(screen.getByRole("button",{name:"Đã ổn"})).toBeTruthy();
+  }finally{page.done();}
+});
+
+describe("Info feedback pill (presentation only)", () => {
+  const INFORMATION = "Chờ bạn phản hồi thông tin";
+  const GENERIC = "Chờ bạn xác nhận kết quả";
+  const cases = [
+    ["answer", undefined, null, INFORMATION],
+    ["answer", undefined, "result_confirmation", INFORMATION],
+    ["result", "strict_fact_read", null, INFORMATION],
+    ["result", "strict_fact_read", "result_confirmation", INFORMATION],
+    ["result", undefined, null, GENERIC],
+    ["result", undefined, "result_confirmation", GENERIC],
+  ] as const;
+
+  it.each(cases)("%s (%s), display_status=%s → %s", async (kind, origin, display_status, label) => {
+    const page = mountTicket(() => json(200, view({
+      status: "S_CONFIRMING",
+      waiting_for: "confirm",
+      display_status,
+      conversation: [{ role: "assistant", kind, origin, text: "Thông tin cung cấp" }],
+    })));
+    try {
+      await screen.findByText("Thông tin cung cấp");
+      expect((await screen.findByText(label)).getAttribute("role")).toBe("status");
+      expect(screen.queryByText(label === INFORMATION ? GENERIC : INFORMATION)).toBeNull();
+      expect(screen.getByText(label === INFORMATION
+        ? "Câu trả lời trên đã đủ thông tin bạn cần chưa?"
+        : "Kết quả trên đã đáp ứng yêu cầu của bạn chưa?")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Đã ổn" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Chưa ổn" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Hỏi câu khác (tạo yêu cầu mới)" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Gửi" })).toBeNull();
+      expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    } finally { page.done(); }
+  });
+
+  // Replay the saved literal outputs from the previously verified synthetic lookups. This is an offline DOM test, not a new provider run.
+  it.each([
+    ["kiểm tra hộ PDFView đã cài chưa để em mở file", "Mình đã kiểm tra: PDFView (phiên bản 1.0) có sẵn trên máy LAP-0342. Mình chưa cài lại. Bạn có thể tìm tên ứng dụng trong menu Start. Mình chưa kiểm tra giấy phép hay lỗi khi mở ứng dụng."],
+    ["máy của tôi có ứng dụng Zoom chưa", "Mình đã kiểm tra: Zoom (phiên bản 6.1) có sẵn trên máy LAP-0342. Mình chưa cài lại. Bạn có thể tìm tên ứng dụng trong menu Start. Mình chưa kiểm tra giấy phép hay lỗi khi mở ứng dụng."],
+  ])("renders the verified literal reply without new provider calls: %s", async (request_text, text) => {
+    const page = mountTicket(() => json(200, view({
+      request_text, status: "S_CONFIRMING", waiting_for: "confirm", display_status: "result_confirmation",
+      conversation: [{ role: "assistant", kind: "result", origin: "strict_fact_read", text }],
+    })));
+    try {
+      await screen.findByText(text);
+      expect(screen.getByRole("log").textContent).toBe(text);
+      expect((await screen.findByText(INFORMATION)).getAttribute("role")).toBe("status");
+      expect(screen.queryByText(GENERIC)).toBeNull();
+      expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    } finally { page.done(); }
+  });
+
+  it("a closed informational request retains its closed label", async () => {
+    const page = mountTicket(() => json(200, view({
+      status: "S_RESOLVED", final_state: "S_RESOLVED", waiting_for: null,
+      display_status: "resolved", conversation: [{ role: "assistant", kind: "answer", text: "Thông tin cung cấp" }],
+    })));
+    try {
+      expect((await screen.findByText("Đã giải quyết")).getAttribute("role")).toBe("status");
+      expect(screen.queryByText(INFORMATION)).toBeNull();
+      expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    } finally { page.done(); }
+  });
+});

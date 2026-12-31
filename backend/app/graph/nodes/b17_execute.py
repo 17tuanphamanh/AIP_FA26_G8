@@ -89,7 +89,13 @@ from app.graph import effects
 from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
-from app.graph.requester_consent import consent_matches, consent_required
+from app.graph.requester_consent import (
+    consent_matches,
+    consent_required,
+    strict_access_record_matches,
+    strict_active,
+    strict_consent_matches,
+)
 from app.graph.tracing import NodeFn
 from app.risk.context import build_ctx
 from app.risk.policy_engine import evaluate
@@ -282,8 +288,17 @@ def make(deps: NodeDeps) -> NodeFn:
             )  # fmt: skip
         via_approval = bool(state.get("approval_id")) or state.get("approval_result") is not None
         post_consent = state.get("action_consent") is not None
-        must_confirm = post_consent or (not via_approval and consent_required(state, action, enabled=deps.enable_requester_choice))
-        if must_confirm and (via_approval or not consent_matches(state, action, ctx, verdict)):
+        strict = strict_active(state, enabled=deps.strict_requester_transactions)
+        must_confirm = post_consent or (strict and consent_required(state, action, enabled=True)) or (
+            not via_approval and consent_required(state, action, enabled=deps.enable_requester_choice)
+        )
+        matches_consent = strict_consent_matches if strict else consent_matches
+        wrong_strict_route = strict and must_confirm and (
+            (via_approval and verdict.decision != "approval_required")
+            or (not via_approval and verdict.decision != "allow")
+        )
+        if must_confirm and (wrong_strict_route or (via_approval and not strict)
+                             or not matches_consent(state, action, ctx, verdict)):
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
                 exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
@@ -451,6 +466,12 @@ def make(deps: NodeDeps) -> NodeFn:
                     audit_detail={**rule, "stage": "recheck_facts", "tools": failed}, exit_code=ExitCode.E2.value,
                     escalation_reason_detail="tool_system_error",
                 )  # fmt: skip
+            if strict and not strict_access_record_matches(action, outs, selected=state.get("smart_scope_selected"), now=current_run().clock.now()):
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
+                    audit_detail={**rule, "recheck": "ambiguous_permission_record", **wait_detail},
+                    exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed",
+                )  # fmt: skip
             reread = fresh_facts(state, outs, requester.user_id)
             if strict_wait and not watched_facts & set(reread):  # đọc được nhưng không ra fact nào luật dùng → chưa xác nhận được gì
                 return await goto(
@@ -479,7 +500,7 @@ def make(deps: NodeDeps) -> NodeFn:
             latest_hours = await deps.hours_mode.mode()
             latest_ctx = build_ctx(state, run.clock.now(), deps.business_hours, hours_mode=latest_hours)
             latest_verdict = evaluate(action, latest_ctx)
-            if not consent_matches(state, action, latest_ctx, latest_verdict):
+            if not matches_consent(state, action, latest_ctx, latest_verdict):
                 return await goto(
                     state, S_ESCALATED, next_node="b20_audit", step="B17", event="recheck_failed",
                     exit_code=ExitCode.E5.value, escalation_reason_detail="recheck_failed", escalation_note=CONSENT_STOP_NOTE,

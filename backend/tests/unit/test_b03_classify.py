@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import yaml
+
 from app.core.clock import FakeClock
 from app.domain.facts import FACT_KEYS
 from app.domain.states import S_CLARIFYING, S_CLASSIFYING, S_DIAGNOSING, S_ESCALATED
@@ -276,7 +277,7 @@ async def test_point1_records_prompt_version() -> None:
     """Đổi ở T20a (P9, Q-T20a-1 b): prompt `b03_classify` lên v3 (DỪNG 2); mốc G LLM-G DỪNG 3: v4; M3: v5 (bỏ recent_messages);
     lô Q1+Q12 (ĐP 09/11): v6 (intents rỗng cho câu mơ hồ, it_help, trim_vars)."""
     _, row, _, _ = await _run([out(item("vpn", 0.9))])
-    assert row["detail"]["prompt"] == "b03_classify@6" and row["detail"]["layer"] == "llm"
+    assert row["detail"]["prompt"] == "b03_classify@8" and row["detail"]["layer"] == "llm"
 
 
 # ---- Hạn cả lượt ở B3, vượt vòng lặp, facts đặt lại -----------------------------------------------------------------------

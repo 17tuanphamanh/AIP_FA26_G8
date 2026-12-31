@@ -31,6 +31,7 @@ Key do LLM đặt là chữ TỰ DO → `audit_dropped` chỉ ghi key đã khai 
 """
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
@@ -196,6 +197,19 @@ def in_text(key: str, value: str, text: str, prefixes: frozenset[str] | None = N
     return re.search(rf"(?<!\w){re.escape(value.casefold())}(?!\w)", text.casefold()) is not None
 
 
+_SOFTWARE_WRAPPER = re.compile(r"(?:ứng dụng|phần mềm|chương trình)\s+(.+)", re.IGNORECASE)
+
+
+def _canonical_grounded_software(value: str, text: str) -> str:
+    """Strip one literal generic product wrapper, not arbitrary words or an inferred catalog name."""
+    normalized = unicodedata.normalize("NFC", value)
+    match = _SOFTWARE_WRAPPER.fullmatch(normalized)
+    source = _squash(unicodedata.normalize("NFC", text))
+    if match is not None and re.search(rf"(?<!\w){re.escape(_squash(normalized))}(?!\w)", source):
+        return match[1].strip()
+    return value
+
+
 def sanitize_slots(
     spec: IntentSlots,
     raw: Mapping[str, object],
@@ -222,7 +236,10 @@ def sanitize_slots(
             value = canonical_device_id(value.upper(), device_prefixes)
         if len(value) > MAX_VALUE_LEN:
             dropped[k] = "too_long"
-        elif not value:
+            continue
+        if k == "software_name":
+            value = _canonical_grounded_software(value, text)
+        if not value:
             dropped[k] = "bad_value"
         elif k == "action" and value not in spec.action_types:
             dropped[k] = "bad_action"

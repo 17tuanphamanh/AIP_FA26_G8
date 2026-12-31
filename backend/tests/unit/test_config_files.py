@@ -100,6 +100,7 @@ SPEC_11_2: dict[str, Any] = {
          "conditions": {"all": [
             {"fact": "action.facts.device_registered", "op": "is_true"},
             {"fact": "action.facts.device_owner_is_requester", "op": "is_true"},
+            {"fact": "action.facts.cert_status", "op": "in", "value": ["valid", "expired", "none"]},
             {"fact": "ctx.target_is_other", "op": "is_false"}]},
          "description": "Cấp lại cho thiết bị đã đăng ký của chính người gửi"},
     ],
@@ -115,7 +116,7 @@ def _rule_at(raw: dict[str, Any], rule_id: str) -> int:
 
 
 def test_policy_json_rules_are_exactly_spec_11_2() -> None:
-    """R16–R20 vẫn NGUYÊN VĂN khối JSON spec 11.2 + thứ tự (T22a 4.7b: so 5 luật theo id; đếm 20 luật ở h1)."""
+    """R16–R20 khớp spec 11.2 và sửa đổi R20 đã chốt 31/12; giữ nguyên số luật VPN và thứ tự."""
     raw = json.loads((REPO / "config" / "policy.json").read_text())
     assert raw["business_hours"] == SPEC_11_2["business_hours"]
     assert [r for r in raw["rules"] if r["id"] in VPN_RULE_IDS] == SPEC_11_2["rules"]

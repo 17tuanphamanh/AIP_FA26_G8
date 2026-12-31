@@ -10,7 +10,11 @@ from typing import Any, Final
 
 from app.core.errors import DomainError
 from app.core.hashing import hash_action
-from app.domain.requester_choice import read_action_consent, read_need_choice
+from app.domain.requester_choice import (
+    StrictActionConsent,
+    read_action_consent,
+    read_need_choice,
+)
 
 S_NEW: Final = "S_NEW"
 S_SCREENING: Final = "S_SCREENING"
@@ -223,6 +227,23 @@ def check_transition(
     rule = forbidden_rule(state, frm, to, step=step, event=event, fields=fields)
     if rule is not None:
         raise IllegalTransition(frm, to, rule.id)
+    # A facts-only check may enter B11 and return to B10 just once. Neither
+    # transition can carry consent or an intended mutation.
+    if event in {"strict_fact_read_requested", "strict_fact_read_deferred"}:
+        view = {**state, **(fields or {})}
+        expected_step, before, after = (
+            ("B10", None, "pending")
+            if event == "strict_fact_read_requested"
+            else ("B11", "pending", "checked")
+        )
+        if (frm == to == S_RETRIEVING and step == expected_step
+                and state.get("strict_fact_read_phase") == before
+                and view.get("strict_fact_read_phase") == after
+                and view.get("strict_transaction_required") is True
+                and all(view.get(key) is None for key in (
+                    "action_consent", "intended_action", "approval_id", "execution", "strict_mode_receipt", "need_choice"))):
+            return
+        raise IllegalTransition(frm, to)
     # Local demo: only a pending, unchanged B10 receipt can return to retrieval.
     if (frm, to, step, event) == (S_CLARIFYING, S_RETRIEVING, "B11", "need_choice_selected"):
         old = read_need_choice(state.get("need_choice"))
@@ -238,8 +259,11 @@ def check_transition(
                 and consent.ticket_id == view.get("ticket_id")
                 and consent.requester_id == _field(view.get("requester_context"), "user_id")
                 and consent.action_hash == hash_action(action) and _field(risk, "decided_by") == "rule"
-                and _field(risk, "policy_decision") == "allow" and _field(risk, "route") == "AUTO"
-                and consent.rule_id == _field(risk, "matched_rule_id")):
+                and consent.rule_id == _field(risk, "matched_rule_id")
+                and ((_field(risk, "policy_decision") == "allow" and _field(risk, "route") == "AUTO")
+                     or (isinstance(consent, StrictActionConsent)
+                         and consent.operation.policy_decision == "approval_required"
+                         and _field(risk, "policy_decision") == "approval_required" and _field(risk, "route") == "HITL"))):
             return
     # Local requester terminal stops use explicit audit reason, not an IT/policy rejection.
     if (frm, to, step, event) == (S_CLARIFYING, S_REJECTED, "B11", "requester_confirmation_closed"):
@@ -250,6 +274,39 @@ def check_transition(
             (stop == "cancelled" and previous.model_copy(update={"selected": "cancelled"}) == updated)
             or (stop == "expired" and previous == updated)
         ):
+            return
+    # A verified own account that is already unlocked needs no action or IT escalation.
+    if (frm, to, step, event) == (S_CLARIFYING, S_CONFIRMING, "B11", "strict_unlock_not_needed"):
+        view = {**state, **(fields or {})}
+        slots = view.get("slots") or {}
+        owner = _field(view.get("requester_context"), "user_id")
+        if (view.get("strict_transaction_required") is True and view.get("intent") == "account"
+                and slots.get("action") == "unlock_account" and owner and slots.get("target_user") in (None, owner)
+                and (view.get("ctx_flags") or {}).get("target_is_other", False) is False
+                and (view.get("facts") or {}).get("target_account_locked") is False
+                and view.get("intended_action") is None and view.get("action_consent") is None
+                and view.get("need_type") == "info"):
+            return
+    # Closed read-only approval inquiry; never allows a write or approval transition.
+    if (frm, to, step, event) == (S_CLARIFYING, S_CONFIRMING, "B11", "strict_approval_status_answered"):
+        from app.domain.strict_read_inquiry import read_approval_inquiry
+
+        previous = read_approval_inquiry(state.get("strict_approval_inquiry"))
+        view = {**state, **(fields or {})}
+        if (previous is not None and previous.ticket_id == view.get("ticket_id")
+                and previous.requester_id == _field(view.get("requester_context"), "user_id")
+                and view.get("strict_approval_inquiry") is None and view.get("strict_transaction_required") is True
+                and view.get("need_type") == "info" and view.get("intended_action") is None
+                and view.get("action_consent") is None and view.get("approval_id") is None):
+            return
+    # Explicit facts-only completion cannot carry a prior write draft forward.
+    if (frm, to, step, event) == (S_CLARIFYING, S_CONFIRMING, "B11", "strict_fact_answer"):
+        view = {**state, **(fields or {})}
+        if (state.get("strict_transaction_required") is True
+                and view.get("need_type") == "info" and view.get("intended_action") is None
+                and view.get("action_consent") is None and view.get("approval_id") is None
+                and view.get("strict_mode_receipt") is None and view.get("action_plan_hash") is None
+                and view.get("slots") == {} and not view.get("missing_slots")):
             return
     if not is_allowed(
         {**state, **(fields or {})}, frm, to, rediagnose_on_new_slot=rediagnose_on_new_slot

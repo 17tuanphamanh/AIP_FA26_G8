@@ -70,8 +70,8 @@ REASON_DETAILS: frozenset[str] = frozenset({
     "screening_unavailable", "injection_in_reply", "intent_not_enabled",
     "multi_intent_not_enabled", "tool_system_error", "max_loops_exceeded",
     "invalid_citation", "output_guard_block", "clarification_exhausted",
-    "clarify_timeout", "off_topic_twice", "target_check_error", "llm_layer_disabled",
-    "recheck_failed", "action_plan_changed_since_approval", "person_no_longer_valid",
+    "clarify_timeout", "off_topic_twice", "access_revision_ambiguous", "scope_revision_ambiguous", "clarify_deadline_unavailable", "target_check_error", "llm_layer_disabled",
+    "access_limit_verified", "access_scope_verified", "foreign_account_privacy", "access_level_mismatch", "smart_scope_stale", "device_scope_changed", "recheck_failed", "action_plan_changed_since_approval", "person_no_longer_valid",
     "exec_failed", "exec_interrupted",
     # Phase 3 mục 9.0 (3f S0): hạn cho cả lượt — boundary + B2/B3/B6
     "turn_budget_exceeded",

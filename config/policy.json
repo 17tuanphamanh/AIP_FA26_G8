@@ -121,6 +121,7 @@
      "conditions": {"all": [
       {"fact": "action.facts.device_registered", "op": "is_true"},
       {"fact": "action.facts.device_owner_is_requester", "op": "is_true"},
+      {"fact": "action.facts.cert_status", "op": "in", "value": ["valid", "expired", "none"]},
       {"fact": "ctx.target_is_other", "op": "is_false"}]},
      "description": "Cấp lại cho thiết bị đã đăng ký của chính người gửi"},
     {"id": "R21", "type": "deny", "intent": "software", "action": "install_software",
@@ -135,6 +136,15 @@
     {"id": "R23", "type": "approval_required", "intent": "software", "action": "install_software",
      "conditions": {"all": [
       {"fact": "action.facts.catalog_requires_approval", "op": "is_true"}]},
-     "description": "Phần mềm danh mục đánh dấu phải duyệt cần người duyệt"}
+     "description": "Phần mềm danh mục đánh dấu phải duyệt cần người duyệt"},
+    {"id": "R24", "type": "approval_required", "intent": "access", "action": "grant_permission",
+     "conditions": {"all": [
+      {"fact": "ctx.target_is_other", "op": "is_false"},
+      {"fact": "action.facts.has_permission_record", "op": "is_false"},
+      {"fact": "action.facts.same_department", "op": "is_true"},
+      {"fact": "action.facts.resource_sensitivity", "op": "in", "value": ["low", "medium"]},
+      {"fact": "action.facts.target_user_status", "op": "in", "value": ["active", "probation"]},
+      {"fact": "action.params.permission_level", "op": "in", "value": ["read", "write"]}]},
+     "description": "Cấp quyền đọc/ghi mới vào thư mục thường của chính phòng ban cần người duyệt"}
   ]
 }

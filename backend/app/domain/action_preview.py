@@ -9,7 +9,7 @@ from app.domain.messages import (
 )
 
 
-def action_preview(action: Action) -> str | None:
+def action_preview(action: Action, *, strict: bool = False) -> str | None:
     """Return None for unknown/incomplete/malformed Action. No generic fallback."""
     expected = PARAMS_BY_ACTION.get(action.type)
     p = action.params
@@ -42,6 +42,11 @@ def action_preview(action: Action) -> str | None:
         if not RESOURCE_PATH.fullmatch(resource) or action.target != f"folder:{resource}" or not param_ok("duration_days", days):
             return None
         if action.type == "extend_permission":
+            if strict:
+                level = action.facts.get("existing_permission_level")
+                if not isinstance(level, str) or not param_ok("permission_level", level):
+                    return None
+                return f"Gia hạn quyền {level} hiện có thêm {days} ngày cho {user} tại thư mục {resource}."
             return f"Gia hạn quyền hiện có thêm {days} ngày cho {user} tại thư mục {resource}."
         level = p["permission_level"]
         if not param_ok("permission_level", level):

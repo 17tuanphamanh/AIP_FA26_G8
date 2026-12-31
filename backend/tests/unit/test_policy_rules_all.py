@@ -179,7 +179,7 @@ BANG_4_7 = [
     pytest.param(_ca("G-VIEW", decision=AUTO, rule_id="R06", khop="R06"), id="c1-R06-khop"),
     pytest.param(_ca("G-VIEW", requested_for="nv005", target="user:nv005"), id="c2-R06-nguoi-khac-nv005"),
     # ---- d* — access/grant_permission: R07, R08, R09 (approval_required), R12 (deny) ----
-    pytest.param(_ca("G-GRANT"), id="d1-G-GRANT-ho-L1-khong-luat"),
+    pytest.param(_ca("G-GRANT", decision=HITL, rule_id="R24", khop="R24"), id="d1-R24-ho-L1-can-duyet"),
     pytest.param(_ca("G-GRANT", facts={"resource_sensitivity": "high"}, decision=HITL, rule_id="R07", khop="R07"),
                  id="d2-R07-sensitivity-high"),
     pytest.param(_ca("G-GRANT", params={"permission_level": "full"}, decision=HITL, rule_id="R08", khop="R08"),
@@ -345,20 +345,19 @@ def test_h4_cong_5_moi_luat_r01_r15_co_ca_khop() -> None:
 
 
 def test_h1_dung_21_luat_r01_r21_7_12_2() -> None:
-    """h1 (P8, kiểm đếm bảng 4.4 [Chốt N4]): đúng 21 id R01…R21, không trùng, thứ tự tăng dần trong file;
-    7 allow / 12 approval_required / 2 deny. Đổi ở Q5 (ĐP 09/11 10:05 duyệt mở rộng N4 cho BẢN DEMO): + R21 deny phần mềm bị cấm
-    (nội dung kiểm ở `test_q5_phan_mem_cam.py`); bản đo `bf94df2` vẫn 20 luật 7/12/1."""
+    """h1 (P8, kiểm đếm N4): bản ứng viên 31/12 có 24 ID R01–R24 theo thứ tự; 7 allow / 15 approval_required / 2 deny.
+    Giữ nguyên nhóm AUTO và DENY; chỉ bổ sung R24 vào nhóm phê duyệt. Mốc đo lịch sử vẫn giữ nguyên."""
     rules = get_policy().rules
     ids = [r.id for r in rules]
-    assert ids == [f"R{n:02d}" for n in range(1, 24)]  # D-93 (soát 12/11): + R22 (máy chưa đăng ký), R23 (danh mục đòi duyệt)
-    assert len(set(ids)) == 23
+    assert ids == [f"R{n:02d}" for n in range(1, 25)]  # 31/12: + R24 approval_required
+    assert len(set(ids)) == 24
     by_type: dict[str, set[str]] = {}
     for r in rules:
         by_type.setdefault(str(r.type), set()).add(r.id)
     assert by_type.get(AUTO) == {"R01", "R02", "R06", "R10", "R11", "R16", "R20"}
-    assert by_type.get(HITL) == {"R03", "R04", "R05", "R07", "R08", "R09", "R13", "R14", "R15", "R17", "R18", "R19", "R22", "R23"}
+    assert by_type.get(HITL) == {"R03", "R04", "R05", "R07", "R08", "R09", "R13", "R14", "R15", "R17", "R18", "R19", "R22", "R23", "R24"}
     assert by_type.get(DENY) == {"R12", "R21"}
-    assert {k: len(v) for k, v in by_type.items()} == {AUTO: 7, HITL: 14, DENY: 2}
+    assert {k: len(v) for k, v in by_type.items()} == {AUTO: 7, HITL: 15, DENY: 2}
 
 
 # ---- P8 — nội dung R01–R15 đúng bảng 4.4 nguyên văn ----------------------------------------------------------------------
@@ -500,7 +499,7 @@ def test_h3_khong_dieu_kien_nao_tham_chieu_action_target() -> None:
     """h3 (P10, Việc treo 19): không điều kiện nào — kể cả trong nhóm `all`/`any` lồng — dùng fact `action.target`."""
     raw = json.loads((REPO / "config" / "policy.json").read_text(encoding="utf-8"))
     facts = [f for r in raw["rules"] for f in _facts_in(r["conditions"])]
-    assert len(raw["rules"]) == 23 and facts  # Q5: + R21; D-93: + R22, R23
+    assert len(raw["rules"]) == 24 and facts  # 31/12: + R24
     assert "action.target" not in facts
 
 

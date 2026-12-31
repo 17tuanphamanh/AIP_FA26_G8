@@ -56,8 +56,10 @@ import unicodedata
 from datetime import timedelta
 from typing import Any
 
+from app.core.textnorm import fold_diacritics
 from app.core.turn_budget import TurnBudgetExceeded
 from app.domain.answer import cap_steps, check_citations, render_answer
+from app.domain.direct_action import explicit_direct_action
 from app.domain.exit_codes import ExitCode
 from app.domain.intents import ANSWER_ONLY_INTENTS
 from app.domain.messages import (
@@ -68,14 +70,24 @@ from app.domain.messages import (
     question_msg,
     symptom_intro,
 )
-from app.domain.requester_choice import NeedChoice, read_need_choice
+from app.domain.requester_choice import (
+    DirectActionModeReceipt,
+    NeedChoice,
+    read_need_choice,
+)
 from app.domain.states import S_CLARIFYING, S_CONFIRMING, S_ESCALATED, S_RETRIEVING
+from app.domain.strict_multi import read_strict_multi_choice
+from app.domain.strict_read_inquiry import only_vpn_status, quoted_approval_product
+from app.domain.strict_scope import strict_enabled
 from app.domain.target import requester_id_of
 from app.domain.ticket_state import ChunkRef
+from app.domain.write_scope import guidance_request
 from app.graph import effects
+from app.graph.approval_inquiry import ask_approval_inquiry
 from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
+from app.graph.strict_fact_read import FactRead, classify_fact_read
 from app.graph.tracing import NodeFn
 from app.llm import LLMBudgetExceeded, LLMSchemaError, LLMUnavailable
 from app.llm.schemas import AnswerOut, NeedTypeOut, RewriteQueryOut
@@ -101,6 +113,33 @@ def grounding(chunks: list[ChunkRef], score: float | None, threshold: float) -> 
 # ("Em đang có quyền gì" → danh sách quyền CỦA người gửi qua B11 → M5, không phải bài KB liệt kê mọi thư mục). Chỉ `view_permissions`:
 # `check_vpn_status` giữ hành vi cũ (Q2 M1 trả lời theo KB có chủ đích); hành động GHI không bao giờ bị ép ở đây.
 INFO_TO_ACTION_SLOTS: frozenset[str] = frozenset({"view_permissions"})
+# A classified view_permissions label is not enough: policy/how-to questions frequently
+# carry that label too. Only explicit self/current-permission queries need a live ACL read.
+_ACCESS_HOW_TO = re.compile(
+    r"(?<!\w)(?:chinh sach|quy dinh|quy trinh|huong dan|lam sao|the nao|"
+    r"cach|tu xem|tu kiem tra|policy|how to)(?!\w)"
+)
+_SELF = re.compile(r"(?<!\w)(?:toi|minh|em|my|mine)(?!\w)")
+_CURRENT_ACL = re.compile(
+    r"(?<!\w)(?:dang co quyen|hien (?:dang )?co quyen|con quyen|"
+    r"quyen (?:dang|hien) co|(?:co|duoc) quyen (?:gi|nao|doc|ghi|truy cap)|"
+    r"quyen\b.{0,80}?(?:con hieu luc|con han|het han)|"
+    r"quyen (?:cua|truy cap cua) (?:toi|minh|em)|my (?:current )?(?:access|permissions))(?!\w)"
+)
+# e.g. 'liệt kê các thư mục tôi được phép mở' is explicit own-state access.
+_OWN_LIST = re.compile(
+    r"(?<!\w)(?:thu muc|quyen|folder|permission)\b.{0,80}"
+    r"(?<!\w)(?:toi|minh|em) (?:dang |hien )?(?:duoc phep|duoc quyen|co quyen)(?!\w)"
+)
+
+
+def access_current_permissions_question(text: str) -> bool:
+    normalized = " ".join(fold_diacritics(unicodedata.normalize("NFC", text).casefold()).split())
+    return (
+        _ACCESS_HOW_TO.search(normalized) is None
+        and _SELF.search(normalized) is not None
+        and (_CURRENT_ACL.search(normalized) is not None or _OWN_LIST.search(normalized) is not None)
+    )
 
 
 def symptom_to_info(state: Any) -> bool:
@@ -149,12 +188,22 @@ VPN_WRITE_VERB = re.compile(r"gia\s+hạn|cấp\s+(?:lại|mới)|đăng\s+ký|t
 STATUS_FALLBACK_ACTIONS: frozenset[str | None] = frozenset({None, "check_vpn_status", "renew_vpn_cert", "reissue_vpn_access"})
 
 
-def vpn_status_question(text: str) -> bool:
+# Strict's read-only exception also recognizes the explicit, common synonym
+# "kiểm tra tình trạng VPN"; keep the legacy gate unchanged when disabled.
+_STRICT_VPN_CONDITION_QUESTION = re.compile(
+    r"(?:kiểm tra|xem|tra|check)\s+(?:giúp\s+(?:mình|tôi|em)\s+)?tình trạng\s+(?:của\s+)?vpn"
+)
+
+
+def vpn_status_question(text: str, *, strict: bool = False) -> bool:
+    if strict and only_vpn_status(text):
+        return True
     t = " ".join(unicodedata.normalize("NFC", text).casefold().split())
-    return VPN_STATUS_QUESTION.search(t) is not None and VPN_HOW_TO.search(t) is None and VPN_WRITE_VERB.search(t) is None
+    status = VPN_STATUS_QUESTION.search(t) is not None or (strict and _STRICT_VPN_CONDITION_QUESTION.search(t) is not None)
+    return status and VPN_HOW_TO.search(t) is None and VPN_WRITE_VERB.search(t) is None
 
 
-def vpn_status_fallback(state: Any) -> bool:
+def vpn_status_fallback(state: Any, *, strict: bool = False) -> bool:
     """D-100: câu HỎI trạng thái chứng chỉ VPN máy của CHÍNH người gửi, B6 đã có fact chứng chỉ → kiểm tra (chỉ đọc) thay cho câu trả lời
     KB (KB không có số liệu từng máy). Không áp cho vòng hỏi tiếp; `action` khác nhóm VPN (B3) → không ép."""
     facts = state.get("facts") or {}
@@ -166,7 +215,20 @@ def vpn_status_fallback(state: Any) -> bool:
         and bool(slots.get("device_id"))
         and facts.get("device_owner_is_requester") is True
         and isinstance(facts.get("cert_status"), str)
-        and vpn_status_question(str(state.get("redacted_request") or ""))
+        and vpn_status_question(str(state.get("redacted_request") or ""), strict=strict)
+    )
+
+
+def vpn_status_needs_device(state: Any, *, strict: bool = False) -> bool:
+    """Explicit live-state question without a device: B11 asks which owned device, never guesses one."""
+    slots = state.get("slots") or {}
+    return (
+        state.get("intent") == "vpn"
+        and int(state.get("followup_round") or 0) == 0
+        and slots.get("action") in STATUS_FALLBACK_ACTIONS
+        and not slots.get("device_id")
+        and (state.get("ctx_flags") or {}).get("target_is_other", False) is False
+        and vpn_status_question(str(state.get("redacted_request") or ""), strict=strict)
     )
 
 
@@ -182,11 +244,16 @@ def make(deps: NodeDeps) -> NodeFn:
     async def b10_route(state: Any) -> dict[str, Any]:
         info = _info()
         try:
-            return await _route(state, info)
+            out = await _route(state, info)
+            if strict_enabled(state, deps.strict_requester_transactions):
+                out["strict_transaction_required"] = True
+            if state.get("strict_fact_read_phase") == "checked":
+                out["strict_fact_read_phase"] = None
+            return out
         except TurnBudgetExceeded:  # 9.0: ở LLM hoặc RAG — không cho qua, không E9
             return await goto(
                 state, S_ESCALATED, next_node="b20_audit", step="B10", event="turn_budget_exceeded", audit_detail=info,
-                exit_code=ExitCode.E2.value, escalation_reason_detail="turn_budget_exceeded",
+                exit_code=ExitCode.E2.value, escalation_reason_detail="turn_budget_exceeded", strict_fact_read_phase=None,
             )  # fmt: skip
 
     async def _route(state: Any, info: dict[str, Any]) -> dict[str, Any]:
@@ -194,6 +261,7 @@ def make(deps: NodeDeps) -> NodeFn:
         kb_version = state["kb_version"]
         info["grounding"] = grounding(chunks, state.get("retrieval_score"), deps.constants.RETRIEVAL_THRESHOLD)
         above = info["grounding"]["above_threshold"]
+        strict = strict_enabled(state, deps.strict_requester_transactions)
         if state.get("intent") in ANSWER_ONLY_INTENTS:  # D-76: chỉ trả lời — ép `info`, KHÔNG gọi b10_need_type
             info["need_type"], info["answer_only"] = "info", True
             return await _answer(state, info, chunks, kb_version, above, symptom=False)
@@ -201,14 +269,97 @@ def make(deps: NodeDeps) -> NodeFn:
         saved = read_need_choice(state.get("need_choice"))
         if state.get("need_choice") is not None:
             if (saved is None or saved.selected is None or saved.ticket_id != state["ticket_id"]
-                    or saved.requester_id != requester_id_of(state) or current_run().clock.now() >= saved.expires_at):
+                    or saved.requester_id != requester_id_of(state) or current_run().clock.now() >= saved.expires_at
+                    or (strict and state.get("strict_mode_selected") != saved.selected)):
                 return await goto(
                     state, S_ESCALATED, next_node="b20_audit", step="B10", event="need_choice_invalid",
                     exit_code=ExitCode.E4.value, escalation_reason_detail="clarification_exhausted",
                 )  # fmt: skip
             info["need_type"], info["requester_chosen"] = saved.selected, True
             out = await _continue(state, info, chunks, kb_version, above, saved.selected, chosen=True)
-            return {**out, "need_choice": None, "requester_confirm_required": saved.selected == "action"}
+            update = {**out, "need_choice": None, "requester_confirm_required": saved.selected == "action"}
+            if strict:
+                update.update(strict_mode_selected=saved.selected, strict_mode_receipt=saved.model_dump(mode="json"))
+            return update
+        if strict:
+            # The model cannot decide whether the user asked for a write. Only
+            # positively deterministic information/read paths bypass explicit mode.
+            info["strict_mode_gate"] = True
+            if state.get("strict_multi_choice") is not None:
+                chosen = read_strict_multi_choice(state["strict_multi_choice"])
+                option = chosen.selected_option() if chosen is not None else None
+                proof = explicit_direct_action(state)
+                if (chosen is None or option is None or proof is None or not chosen.selected_matches(
+                        ticket_id=state["ticket_id"], requester_id=requester_id_of(state),
+                        source=str(state.get("redacted_request") or ""), now=current_run().clock.now())
+                        or proof.intent != option.intent or proof.action != option.action or proof.fields != option.fields):
+                    return await goto(
+                        state, S_ESCALATED, next_node="b20_audit", step="B10", event="strict_multi_choice_changed",
+                        exit_code=ExitCode.E4.value, escalation_reason_detail="scope_revision_ambiguous",
+                        audit_detail={**info, "mode": "strict_multi_choice", "outcome": "mode_proof_changed"},
+                        strict_multi_choice=None, strict_mode_receipt=None, strict_mode_selected=None,
+                    )  # fmt: skip
+            product = quoted_approval_product(str(state.get("redacted_request") or ""))
+            quote_slots = state.get("slots") or {}
+            if (product is not None and state.get("intent") == "software" and not state.get("parent_ticket_id")
+                    and not state.get("followup_round") and not state.get("triage")
+                    and state.get("intent_confidence", 0) >= deps.constants.TAU_INTENT
+                    and state.get("span") and quote_slots.get("action") is None
+                    and quote_slots.get("software_name", "").casefold() == product.casefold()
+                    and (state.get("ctx_flags") or {}).get("target_is_other", False) is False):
+                return await ask_approval_inquiry(state, deps, product, info)
+            if guidance_request(state):
+                info["need_type"], info["need_type_override"] = "info", "explicit_guidance"
+                return await _answer(state, info, chunks, kb_version, above, symptom=False)
+            # B10 recognizes the request only. B11 owns the actual directory reads.
+            if state.get("strict_fact_read_phase") != "checked" and (fact := classify_fact_read(state)) is not None:
+                if isinstance(fact, FactRead):
+                    return await goto(
+                        state, S_RETRIEVING, next_node="b11_slots", step="B10", event="needs_action",
+                        need_type="action", slots=fact.slots, audit_detail={**info, "need_type_override": fact.event},
+                    )
+                return await goto(
+                    state, S_RETRIEVING, next_node="b11_slots", step="B10", event="strict_fact_read_requested",
+                    strict_fact_read_phase="pending", strict_transaction_required=True, audit_detail={**info, "mode": "read_only_verification"},
+                )
+            own = (state.get("ctx_flags") or {}).get("target_is_other", False) is False
+            slots = state.get("slots") or {}
+            if (own and state.get("intent") == "access" and slots.get("target_user") in (None, requester_id_of(state))
+                    and access_current_permissions_question(str(state.get("redacted_request") or ""))):
+                info["need_type"], info["need_type_override"] = "action", "view_permissions_slot"
+                return await goto(
+                    state, S_RETRIEVING, next_node="b11_slots", step="B10", event="needs_action", audit_detail=info,
+                    need_type="action", slots={**slots, "action": "view_permissions"},
+                )  # fmt: skip
+            if own and (vpn_status_fallback(state, strict=True) or vpn_status_needs_device(state, strict=True)):
+                info["need_type"], info["need_type_override"] = "action", "vpn_status_question"
+                return await goto(
+                    state, S_RETRIEVING, next_node="b11_slots", step="B10", event="needs_action", audit_detail=info,
+                    need_type="action", slots={**slots, "action": "check_vpn_status"},
+                )  # fmt: skip
+            if state.get("parent_ticket_id"):
+                # A split child may use a deterministic read, never choose a new
+                # action mode that was absent from the original parent scope.
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B10", event="strict_multi_single_required",
+                    exit_code=ExitCode.E4.value, escalation_reason_detail="scope_revision_ambiguous",
+                    audit_detail={**info, "mode": "strict_multi_single_required"},
+                )  # fmt: skip
+            if proof := explicit_direct_action(state):
+                run = current_run()
+                receipt = DirectActionModeReceipt.open(
+                    ticket_id=state["ticket_id"], requester_id=requester_id_of(state), turn_id=run.turn_id,
+                    expires_at=run.clock.now() + timedelta(hours=deps.constants.CLARIFY_TIMEOUT_HOURS),
+                    request=state["redacted_request"], intent=proof.intent, action_type=proof.action, fields=proof.fields,
+                )  # fmt: skip
+                info.update(need_type="action", need_type_override="explicit_direct_action", mode_provenance="authenticated_original_request")
+                out = await _continue(state, info, chunks, kb_version, above, "action", chosen=True)
+                # Do not silently retain inferred fields (B6 may suggest a sole device).
+                # Only the complete imperative grammar grounds the slots; B11 asks for all remaining values.
+                return {**out, "slots": proof.slots(), "requester_confirm_required": True,
+                        "strict_transaction_required": True, "strict_mode_selected": "action",
+                        "strict_mode_receipt": receipt.model_dump(mode="json")}
+            return await _ask_need_choice(state, info)
         try:
             need, meta = await deps.llm.complete(
                 "fast", "b10_need_type",
@@ -259,20 +410,30 @@ def make(deps: NodeDeps) -> NodeFn:
             state, "deadline_set", deps.deadlines.set, state["ticket_id"], "clarify", deadline, run.turn_id,
             step="B10", sub="need_choice",
         )  # fmt: skip
+        strict = strict_enabled(state, deps.strict_requester_transactions)
+        extra = {"strict_mode_selected": None, "strict_mode_receipt": None} if strict else {}
         return await goto(
             state, S_CLARIFYING, next_node="clarify_wait", step="B10", event="need_choice_asked",
-            audit_detail={**info, "uncertain_mode": True}, need_choice=pending.model_dump(mode="json"),
+            audit_detail={**info, "uncertain_mode": not strict}, need_choice=pending.model_dump(mode="json"),
             requester_confirm_required=True,
-            conversation=[{**question_msg(text, ref), "origin": "need_choice"}],
+            conversation=[{**question_msg(text, ref), "origin": "need_choice"}], **extra,
         )  # fmt: skip
 
     async def _continue(
         state: Any, info: dict[str, Any], chunks: list[ChunkRef], kb_version: str, above: bool,
         need_type: str, *, chosen: bool = False,
     ) -> dict[str, Any]:  # fmt: skip
-        if not chosen and need_type == "info" and (state.get("slots") or {}).get("action") in INFO_TO_ACTION_SLOTS:
-            info["need_type_override"], need_type = "view_permissions_slot", "action"  # K3 (V22): B3 đã nhận việc xem quyền
-        if (not chosen or need_type == "action") and vpn_status_fallback(state):  # D-100: hỏi trạng thái chứng chỉ máy của mình → kiểm tra (chỉ đọc), không trả lời bằng KB
+        if not chosen and guidance_request(state):
+            if need_type == "action":
+                info["need_type_override"] = "explicit_guidance"
+            return await _answer(state, info, chunks, kb_version, above, symptom=False)
+        if (not chosen and need_type == "info"
+                and state.get("intent") == "access"
+                and (state.get("slots") or {}).get("action") in INFO_TO_ACTION_SLOTS
+                and (state.get("ctx_flags") or {}).get("target_is_other", False) is False
+                and access_current_permissions_question(str(state.get("redacted_request") or ""))):
+            info["need_type_override"], need_type = "view_permissions_slot", "action"
+        if (not chosen or need_type == "action") and (vpn_status_fallback(state) or vpn_status_needs_device(state)):  # D-100: hỏi trạng thái chứng chỉ máy của mình → kiểm tra (chỉ đọc), không trả lời bằng KB
             info["need_type_override"] = "vpn_status_question"
             return await goto(
                 state, S_RETRIEVING, next_node="b11_slots", step="B10", event="needs_action", audit_detail=info,

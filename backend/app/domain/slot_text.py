@@ -12,7 +12,7 @@ Danh sách khoá = mọi khoá slot hệ thống biết (`config/slots.yaml`, m�
 """
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 # Nhãn tiếng Việt của khoá slot — khai báo MỘT chỗ (test: phủ đủ khoá trong config/slots.yaml).
 SLOT_LABELS: dict[str, str] = {
@@ -59,6 +59,21 @@ _HAS_WORD = re.compile(r"[^\W\d_]")
 def fallback_question(first_missing: str | None) -> str:
     label = SLOT_LABELS.get(first_missing or "", FALLBACK_LABEL)
     return f"Bạn cho mình biết thêm {label} nhé?"
+
+
+def full_access_question(intent: str, slots: Mapping[str, object], missing: Sequence[str]) -> str | None:
+    """Chỉ giải thích khi xin cấp toàn quyền đã rõ; không xét luật, không tạo phiếu hay tự chọn tài nguyên."""
+    if intent != "access" or slots.get("action") != "grant_permission" or slots.get("permission_level") != "full":
+        return None
+    questions = {
+        frozenset({"resource_path", "duration"}): "Bạn cần quyền trên đường dẫn thư mục nào và trong bao nhiêu ngày?",
+        frozenset({"resource_path"}): "Bạn cần quyền trên đường dẫn thư mục nào?",
+        frozenset({"duration"}): "Bạn cần quyền này trong bao nhiêu ngày?",
+    }
+    question = questions.get(frozenset(missing))
+    if question is None:
+        return None
+    return f"Toàn quyền thư mục cần người có thẩm quyền phê duyệt. Mình chưa cấp quyền. {question}"
 
 
 def describe_missing(missing: Sequence[str], *, action_choices: Sequence[str]) -> str:

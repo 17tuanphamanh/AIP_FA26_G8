@@ -118,7 +118,10 @@ async def test_ticket_view_exact_keys() -> None:
         an = await env.token("an.nv")
         ticket = await env.create(an)
         await env.drain()
-        assert set(await env.ticket(ticket, an)) == set(TicketView.model_fields)
+        # Strict-only optional capability is omitted when false; all other exact keys remain.
+        view = await env.ticket(ticket, an)
+        assert set(view) == set(TicketView.model_fields) - {"strict_can_withdraw"}
+        assert "strict_can_withdraw" not in view
 
 
 @pytest.mark.asyncio

@@ -117,6 +117,20 @@ codes:
     next_for_l2: >-
       Đã hỏi lại tối đa mà vẫn thiếu thông tin (hoặc người dùng không trả lời): liên hệ người dùng để
       lấy thông tin còn thiếu rồi xử lý.
+    user_message_by_reason:
+      scope_revision_ambiguous: >-
+        Mình chưa xác định được thao tác hoặc đối tượng mới của bạn. Mình chưa thực hiện thao tác nào và đã chuyển kỹ thuật viên hỗ trợ.
+        Bạn có thể tạo yêu cầu mới với đúng thao tác và thông tin cần xử lý.
+      access_revision_ambiguous: >-
+        Mình nhận thấy bạn muốn thay đổi yêu cầu nhưng chưa xác định được chính xác thời hạn hoặc phạm vi quyền mới. Mình chưa
+        thực hiện thao tác nào và đã chuyển kỹ thuật viên hỗ trợ. Bạn có thể tạo yêu cầu mới với đúng đường dẫn, loại quyền và thời hạn.
+    next_for_l2_by_reason:
+      scope_revision_ambiguous: >-
+        Câu trả lời bổ sung không khớp chắc chắn với yêu cầu đang chờ. Xác nhận lại thao tác, tài khoản, phần mềm hoặc máy cần xử lý;
+        không sử dụng phương án cũ nếu người dùng chưa xác nhận.
+      access_revision_ambiguous: >-
+        Người dùng có dấu hiệu sửa yêu cầu đang hỏi bổ sung. Xác nhận lại chính xác thời hạn, đường dẫn, loại quyền và người được cấp;
+        không sử dụng thông tin cũ khi chưa xác nhận.
     user_message_repeat:
       - Mình vẫn chưa đủ thông tin để làm tiếp, nên đã chuyển kỹ thuật viên hỗ trợ bạn trực tiếp.
       - Để bạn không phải chờ thêm, mình đã chuyển yêu cầu này cho kỹ thuật viên hỗ trợ trực tiếp.
@@ -157,6 +171,24 @@ codes:
       technical_l2: >-
         Yêu cầu này cần tìm nguyên nhân kỹ thuật trước khi xử lý. Mình đã chuyển kỹ thuật viên kèm thông tin đã kiểm tra; kết quả sẽ
         báo bạn tại đây.
+      foreign_account_privacy: >-
+        Mình chưa có căn cứ để tra cứu thông tin riêng hoặc thay đổi tài khoản của đồng nghiệp. Chưa kiểm tra dữ liệu riêng của họ,
+        chưa thực hiện thao tác. Người sở hữu tài khoản có thể tạo yêu cầu của chính mình, hoặc kỹ thuật viên có thẩm quyền hỗ trợ bạn tại đây.
+      access_level_mismatch: >-
+        Mức quyền bạn yêu cầu không trùng quyền hiện có. Mình chưa gia hạn và không tự đổi mức quyền. Hãy kiểm tra lại hoặc tạo yêu cầu mới;
+        kỹ thuật viên có thể hỗ trợ bạn tại đây.
+      smart_scope_stale: >-
+        Quyền hiện tại đã thay đổi hoặc không xác minh được đúng hồ sơ khi kiểm tra lại. Mình chưa thực hiện thao tác nào.
+        Hãy tạo yêu cầu mới với thông tin cập nhật; kỹ thuật viên có thể hỗ trợ bạn tại đây.
+      device_scope_changed: >-
+        Máy đã không còn được xác minh thuộc tài khoản của bạn khi kiểm tra lại. Mình chưa thực hiện thao tác nào.
+        Hãy kiểm tra thiết bị hoặc tạo yêu cầu mới; kỹ thuật viên có thể hỗ trợ bạn tại đây.
+      access_scope_verified: >-
+        Mình đã kiểm tra quyền hiện tại của bạn nhưng chưa có quy tắc phù hợp để gia hạn với thông tin đã nêu. Chưa thay đổi quyền;
+        Mình đã chuyển kỹ thuật viên xem xét; bạn sẽ nhận phản hồi tại đây.
+      access_limit_verified: >-
+        Mình đã kiểm tra quyền hiện tại của bạn. Thời hạn yêu cầu không khớp quy tắc gia hạn tự động, nên chưa thay đổi quyền.
+        Mình đã chuyển kỹ thuật viên xem xét và tư vấn tại đây; IT không thể cấp hoặc gia hạn theo yêu cầu này khi quy định hiện tại không cho phép. Nếu muốn thời hạn khác, hãy tạo yêu cầu mới.
     next_for_l2: >-
       Hành động bị chặn vì rủi ro cao / luật deny / kế hoạch bị thay đổi sau khi duyệt: xem lý do và
       luật khớp trong ghi chú.

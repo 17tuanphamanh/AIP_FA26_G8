@@ -83,17 +83,40 @@ from app.domain.messages import (
     last_question,
     not_locked_question,
     question_msg,
+    rejection_msg,
+    result_msg,
 )
 from app.domain.multi_object import multi_object, multi_object_question
 from app.domain.requester_choice import CONSENT_STOP_NOTE
-from app.domain.slot_text import UNKNOWN_ACTION, describe_missing, scrub_slot_keys
-from app.domain.states import S_ASSESSING, S_CLARIFYING, S_ESCALATED
+from app.domain.slot_text import (
+    UNKNOWN_ACTION,
+    describe_missing,
+    full_access_question,
+    scrub_slot_keys,
+)
+from app.domain.states import S_ASSESSING, S_CLARIFYING, S_CONFIRMING, S_ESCALATED, S_RETRIEVING
+from app.domain.strict_scope import (
+    foreign_personal_account_read_blocked,
+    potential_write,
+    strict_enabled,
+    strict_question,
+    valid_action_mode,
+)
 from app.domain.target import TARGET_QUESTION, requester_id_of, sole_employee_code
 from app.graph import effects
 from app.graph.context import current_run
 from app.graph.fakes import NodeDeps
 from app.graph.goto import goto
 from app.graph.ports import ToolResult
+from app.graph.requester_consent import strict_access_record_matches
+from app.graph.smart_scope import (
+    named_renewal_limit_text,
+    proposal_metadata,
+    scope_option_state,
+    smart_scope_hint,
+)
+from app.graph.strict_fact_read import resolve_fact_read
+from app.graph.strict_fact_result import finish_fact_read
 from app.graph.tracing import NodeFn
 from app.llm import LLMBudgetExceeded, LLMSchemaError, LLMUnavailable
 from app.llm.schemas import QuestionOut
@@ -192,11 +215,44 @@ def make(deps: NodeDeps) -> NodeFn:
             raise ValueError(f"b11_slots nhận intent chỉ-trả-lời {state['intent']!r} — không bao giờ dựng hành động")
         spec = deps.slots.intents[state["intent"]]
         slots = dict(state.get("slots") or {})
+        strict = strict_enabled(state, deps.strict_requester_transactions)
+        if strict and state.get("strict_fact_read_phase") == "pending" and state.get("status") == S_RETRIEVING:
+            try:
+                fact = await resolve_fact_read(state, deps)
+            except TurnBudgetExceeded:
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B11", event="turn_budget_exceeded",
+                    exit_code=ExitCode.E2.value, escalation_reason_detail="turn_budget_exceeded",
+                    strict_fact_read_phase=None,
+                )
+            if fact is not None and fact.kind == "answer":
+                return await finish_fact_read(state, deps, fact)
+            # No verified no-op: return to the existing B10 mode gate, once.
+            # Neither a failed read nor this marker authorizes an action.
+            return await goto(
+                state, S_RETRIEVING, next_node="b10_route", step="B11", event="strict_fact_read_deferred",
+                strict_fact_read_phase="checked", audit_detail={"mode": "read_only_verification"},
+            )
+        if strict and potential_write(state["intent"], slots) and not valid_action_mode(state, current_run().clock.now()):
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="strict_mode_required",
+                exit_code=ExitCode.E4.value, escalation_reason_detail="scope_revision_ambiguous",
+                audit_detail={"mode": "strict", "outcome": "mode_missing_or_expired"},
+                intended_action=None, action_plan_hash=None, strict_transaction_required=True,
+                strict_mode_selected=None, strict_mode_receipt=None,
+            )  # fmt: skip
         turns = int(state.get("clarification_turns") or 0)
         found = None
         if turns == 0:  # D-102: chỉ lượt đầu — câu trả lời điền slot rồi đi tiếp, không xét lại (không lặp)
             text = str(state.get("redacted_request") or "")
             found = multi_object(state["intent"], text, slots, device_prefixes=deps.slots.device_prefixes)
+        if found is not None and strict:
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="strict_multi_single_required",
+                exit_code=ExitCode.E4.value, escalation_reason_detail="scope_revision_ambiguous",
+                audit_detail={"mode": "strict_multi_single_required"}, strict_transaction_required=True,
+                strict_mode_selected=None, strict_mode_receipt=None,
+            )  # fmt: skip
         if found is not None:  # D-102: hai đối tượng cùng loại nối liền — hỏi câu CỐ ĐỊNH làm cái nào trước, không làm một bỏ một
             slots = {k: v for k, v in slots.items() if k != found.kind}
             asked = [found.kind, *(m for m in spec.missing(slots) if m != found.kind)]
@@ -228,6 +284,13 @@ def make(deps: NodeDeps) -> NodeFn:
 
     async def _build(state: Any, slots: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
         requester = state["requester_context"].user_id
+        if strict_enabled(state, deps.strict_requester_transactions) and foreign_personal_account_read_blocked(state, slots):
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="foreign_account_read_blocked",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="foreign_account_privacy",
+                audit_detail={**info, "private_reads": 0, "write_calls": 0},
+                intended_action=None, action_plan_hash=None, strict_transaction_required=True,
+            )  # fmt: skip
         intent = state["intent"]
         module = DIAGNOSERS.get(intent)
         if intent != "vpn" and module is None:  # B3 chỉ cho qua intent đã bật — không có bộ chẩn đoán là bug → E9
@@ -256,12 +319,69 @@ def make(deps: NodeDeps) -> NodeFn:
             _, facts = module.infer(diag, requester_id=requester, slots=slots)
         info["facts"] = facts
         if module is not None and unlock_not_needed(state, slots, facts):  # D-81: không dựng Action, hỏi câu cố định
+            if strict_enabled(state, deps.strict_requester_transactions):
+                # Verified own exact account is not locked. Do not turn a needless unlock into a reset.
+                label = {"ad": "AD", "email": "email", "erp": "ERP"}.get(slots.get("account_type"), "đã chọn")
+                text = f"Mình đã kiểm tra: tài khoản {label} của bạn hiện không bị khóa, nên không cần mở khóa. Chưa thực hiện thao tác nào. Nếu muốn đặt lại mật khẩu, hãy tạo yêu cầu mới."
+                if deps.output_guard.violation(text) is None and not state.get("action_consent"):
+                    run = current_run()
+                    ref = await effects.once(state, "notify_user", deps.notifier.notify_user, state["ticket_id"], text, "confirm", step="B11", sub="unlock_not_needed")
+                    deadline = run.clock.now() + timedelta(hours=deps.constants.CONFIRM_TIMEOUT_HOURS)
+                    await effects.once(state, "deadline_set", deps.deadlines.set, state["ticket_id"], "confirm", deadline, run.turn_id, step="B11", sub="unlock_not_needed")
+                    return await goto(
+                        state, S_CONFIRMING, next_node="confirm_wait", step="B11", event="strict_unlock_not_needed",
+                        audit_detail={**info, "unlock_not_locked": True, "write_calls": 0}, facts=facts, missing_slots=[],
+                        intended_action=None, action_plan_hash=None, need_type="info", action_consent=None,
+                        strict_transaction_required=True, strict_mode_selected=None, strict_mode_receipt=None,
+                        smart_scope_options=None, smart_scope_selected=None,
+                        conversation=[{**result_msg(text, ref), "origin": "strict_unlock_not_needed"}],
+                    )  # fmt: skip
             info["unlock_not_locked"], info["missing"] = True, ["action"]
             kept = {k: v for k, v in slots.items() if k != "action"}
             return await _ask(state, ["action"], info, fixed_text=not_locked_question(slots.get("account_type")),
                               dropped={"slots": kept, "facts": facts})  # fmt: skip
         metadata = deps.action_metadata[intent]
         action = build_action(intent, slots, facts, state["requester_context"], metadata)
+        strict = strict_enabled(state, deps.strict_requester_transactions)
+        explicit_level = slots.get("permission_level")
+        selected = state.get("smart_scope_selected") or {}
+        wrong_level = (action.type == "extend_permission" and explicit_level is not None
+                       and facts.get("existing_permission_level") != explicit_level)
+        record_ok = strict_access_record_matches(action, results, selected=selected, now=current_run().clock.now()) if strict else True
+        if strict and wrong_level:
+            names = {"read": "chỉ đọc (read)", "write": "chỉnh sửa (write)", "full": "toàn quyền (full)"}
+            requested, observed = names.get(explicit_level), names.get(facts.get("existing_permission_level"))
+            msg = (f"Bạn yêu cầu quyền {requested}; quyền hiện có là {observed}. Mình chưa gia hạn và không tự đổi mức quyền. "
+                   "Hãy tạo yêu cầu mới nếu cần mức quyền khác.") if requested and observed else ""
+            private = [{**rejection_msg(msg, None), "origin": "access_level_mismatch"}] if msg and deps.output_guard.violation(msg) is None else []
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="access_level_mismatch",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="access_level_mismatch",
+                audit_detail={**info, "recheck": "requested_level_mismatch", "write_calls": 0},
+                intended_action=None, action_plan_hash=None, conversation=private,
+            )  # fmt: skip
+        if strict and selected.get("device_id") and facts.get("device_owner_is_requester") is not True:
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="target_check_error",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="device_scope_changed",
+                audit_detail={**info, "recheck": "device_owner_changed", "write_calls": 0},
+                intended_action=None, action_plan_hash=None,
+            )  # fmt: skip
+        if strict and not record_ok:
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="target_check_error",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="smart_scope_stale",
+                audit_detail={**info, "recheck": "ambiguous_or_changed_permission_record", "write_calls": 0},
+                intended_action=None, action_plan_hash=None,
+            )  # fmt: skip
+        if strict and (limit_text := named_renewal_limit_text(state, action, deps)) and deps.output_guard.violation(limit_text) is None:
+            return await goto(
+                state, S_ESCALATED, next_node="b20_audit", step="B11", event="access_limit_verified",
+                exit_code=ExitCode.E5.value, escalation_reason_detail="access_limit_verified",
+                audit_detail={**info, "write_calls": 0}, intended_action=None, action_plan_hash=None,
+                conversation=[{**rejection_msg(limit_text, None), "origin": "access_limit_verified"}],
+                strict_transaction_required=True, strict_mode_selected=None, strict_mode_receipt=None,
+            )  # fmt: skip
         info["procedure_doc"] = doc = metadata[action.type].procedure_doc
         try:  # S0-P10: căn cứ của hành động = quy trình khai báo có mặt trong KB hiện hành (kiểm tất định, không độ giống)
             check = await deps.rag.procedure_available(doc, state["requester_context"])
@@ -319,12 +439,64 @@ def make(deps: NodeDeps) -> NodeFn:
                 escalation_reason_detail="clarification_exhausted",
             )  # fmt: skip
         fixed = deps.slots.intents[state["intent"]].fixed_question(missing)  # Q3 M1: mọi slot thiếu đều là slot enum
-        if fixed_text is not None:  # D-81: câu CỐ ĐỊNH do `_build` dựng từ fact (không LLM)
+        strict = strict_enabled(state, deps.strict_requester_transactions)
+        hint = None
+        if strict:
+            form = strict_question(deps.slots.intents[state["intent"]], missing)
+            if form is None or len(form) > 300:
+                return await goto(
+                    state, S_ESCALATED, next_node="b20_audit", step="B11", event="scope_revision_ambiguous",
+                    exit_code=ExitCode.E4.value, escalation_reason_detail="scope_revision_ambiguous",
+                    audit_detail={**info, "mode": "strict", "outcome": "unsupported_missing_slot"},
+                    strict_transaction_required=True, strict_mode_selected=None, strict_mode_receipt=None,
+                )  # fmt: skip
+            info["strict_slot_form"] = True
+            q = QuestionOut(text=form)
+            # Directory suggestions are private conversation data, never notification payloads.
+            lookup_state = {**state, **dropped}
+            hint = await smart_scope_hint(lookup_state, deps, missing)
+            if hint is not None:
+                info["smart_scope"] = hint.outcome
+                if hint.limit_stop and deps.output_guard.violation(hint.text) is None:
+                    fields = {"conversation": [{**rejection_msg(hint.text, None), "origin": "access_limit_verified"}],
+                              "missing_slots": [], "intended_action": None, "action_plan_hash": None, "smart_scope_options": None,
+                              "strict_transaction_required": True, "strict_mode_selected": None, "strict_mode_receipt": None}
+                    if hint.outcome == "over_limit_no_route":
+                        return await goto(
+                            state, S_ESCALATED, next_node="b20_audit", step="B11", event="access_limit_verified",
+                            exit_code=ExitCode.E5.value, escalation_reason_detail="access_limit_verified",
+                            audit_detail={**info, "write_calls": 0}, **fields,
+                        )  # fmt: skip
+                    return await goto(
+                        state, S_ESCALATED, next_node="b20_audit", step="B11", event="access_limit_verified",
+                        exit_code=ExitCode.E5.value, escalation_reason_detail="access_scope_verified",
+                        audit_detail={**info, "write_calls": 0}, **fields,
+                    )  # fmt: skip
+                if (hint.propose_unique and len(hint.values) == 1 and not state.get("action_consent")
+                        and not (lookup_state.get("slots") or {}).get(hint.field)):
+                    # A verified singleton is a proposed scope, NOT requester selection/consent.
+                    # Persist it, then re-enter B11 for fresh target/policy checks before exact preview.
+                    values = {**(lookup_state.get("slots") or {}), hint.field: hint.values[0]}
+                    return await goto(
+                        state, S_CLARIFYING, next_node="b11_slots", step="B11", event="smart_scope_proposed",
+                        audit_detail={**info, "scope_provenance": "authoritative_unique", "scope_field": hint.field, "write_calls": 0},
+                        slots=values, smart_scope_options=None,
+                        smart_scope_selected=proposal_metadata(hint.field, hint.values[0], hint.acl_snapshots, provenance="authoritative_unique"),
+                        strict_transaction_required=True, missing_slots=[],
+                    )  # fmt: skip
+                if deps.output_guard.violation(hint.text) is not None:
+                    hint = None
+                elif hint.field == "device_id" and not hint.values:
+                    q = QuestionOut(text="Nếu biết chính xác mã máy thuộc tài khoản của bạn, hãy nhập mã thực. Nếu không, IT cần kiểm tra hoặc đăng ký máy trước; không cần đoán mã.")
+        elif fixed_text is not None:  # D-81: câu CỐ ĐỊNH do `_build` dựng từ fact (không LLM)
             q = QuestionOut(text=fixed_text)
         elif seen == "not_found":  # hỏi lại mã bằng câu CỐ ĐỊNH (không LLM)
             q = QuestionOut(text=device_not_found_question(str(state["slots"]["device_id"])))
         elif info["target_required"]:  # L-03: câu CỐ ĐỊNH, không gọi LLM (`prompt` None) — vẫn qua guard/notify/hạn dưới
             q = QuestionOut(text=TARGET_QUESTION)
+        elif (question := full_access_question(state["intent"], state["slots"], missing)) is not None:
+            # Chỉ giải thích trước, không tạo phiếu hay quyết tuyến thay B12/B15.
+            q = QuestionOut(text=question)
         elif fixed is not None:  # Q3 M1: câu cố định từ `config/slots.yaml` — không LLM, vẫn qua guard/notify/hạn như trên
             q = QuestionOut(text=fixed)
         else:
@@ -375,9 +547,24 @@ def make(deps: NodeDeps) -> NodeFn:
             state, "deadline_set", deps.deadlines.set, state["ticket_id"], "clarify", deadline, run.turn_id, step="B11",
             sub=f"q{n}",
         )  # fmt: skip
+        visible = q.text
+        if hint is not None:
+            visible = hint.text + ("\nTrả lời bằng số hoặc nhập giá trị chính xác theo mẫu bên dưới.\n" if hint.values else "\n") + q.text
+        if hint is not None and deps.output_guard.violation(visible) is not None:
+            visible, hint = q.text, None
+        msg = question_msg(visible, ref)
+        if strict:
+            dropped["smart_scope_options"] = scope_option_state({**state, **dropped}, hint, deadline) if hint is not None else None
+            if hint is not None and hint.values:
+                msg["origin"] = "smart_scope_hint"
+        if (state["intent"] == "access" and (state.get("slots") or {}).get("action") == "extend_permission"
+                and missing == ["resource_path"]):
+            msg["clarify_until"] = deadline.isoformat()  # evidence for recovery after a stale worker marks the deadline fired
+        if strict:
+            dropped["strict_transaction_required"] = True
         return await goto(
             state, S_CLARIFYING, next_node="clarify_wait", step="B11", event="asked", audit_detail=info,
-            clarification_turns=n, missing_slots=missing, conversation=[question_msg(q.text, ref)], **dropped,
+            clarification_turns=n, missing_slots=missing, conversation=[msg], **dropped,
         )  # fmt: skip
 
     async def _gather(calls: list[tuple[str, dict[str, str]]]) -> list[ToolResult]:

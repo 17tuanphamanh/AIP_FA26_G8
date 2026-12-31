@@ -563,13 +563,26 @@ describe("t74: ticket thường (không children_progress) — hành vi F2 khôn
     if (progress !== undefined) v.children_progress = progress as TicketView["children_progress"];
     stubApi(() => v);
     renderChat();
-    await screen.findByText("Vấn đề của bạn đã được giải quyết chưa?");
+    await screen.findByText("Câu trả lời trên đã đủ thông tin bạn cần chưa?");
+    expect(screen.getByText(/Đã ổn: câu trả lời đủ thông tin và bạn muốn đóng yêu cầu/)).toBeTruthy();
     expect(screen.queryByTestId("progress-strip")).toBeNull();
-    expect(pill()).toContain("Chờ bạn xác nhận kết quả");
+    expect(pill()).toContain("Chờ bạn phản hồi thông tin");
     expect(screen.getByRole("button", { name: "Đã ổn" })).toBeTruthy();
     expect((screen.getByLabelText("Ghi chú nếu chưa ổn") as HTMLTextAreaElement).disabled).toBe(false);
     expect(screen.queryByTestId("digest")).toBeNull();
   });
+
+  it.each(["Quyền đọc thư mục của bạn: demo.", "Đã hoàn tất thao tác."])(
+    "B19: kết quả %s xác nhận kết quả, không mặc định là lỗi đã sửa",
+    async (text) => {
+      stubApi(() => plain({ status: "S_CONFIRMING", waiting_for: "confirm", conversation: [{ role: "assistant", kind: "result", text }] }));
+      renderChat();
+      await screen.findByText("Kết quả trên đã đáp ứng yêu cầu của bạn chưa?");
+      expect(pill()).toContain("Chờ bạn xác nhận kết quả");
+      expect(screen.getByText(/Đã ổn: kết quả đáp ứng yêu cầu và bạn muốn đóng yêu cầu/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Chưa ổn" })).toBeTruthy();
+    },
+  );
 
   it("đang xử lý / đã xong → câu ticket thường (không 'các ý'); kind lạ hiện như tin thường", async () => {
     let v = plain({ status: "S_RETRIEVING", waiting_for: null, conversation: [{ role: "assistant", kind: "rejection", text: "IT chưa duyệt." }] });
@@ -970,7 +983,7 @@ describe("người gửi hủy / để hết hạn xác nhận một ý ≠ IT t
     await sendButton();
     expect(block(C1).textContent).not.toContain(nonce);
     expect(block(C2).textContent).toContain(nonce);
-    fireEvent.click(within(block(C1)).getByRole("button", { name: "Hủy thao tác" }));
+    fireEvent.click(within(block(C1)).getByRole("button", { name: "Không đúng, hủy" }));
     typeAnswer(C2, 2, "LAP-0342");
     fireEvent.click(await sendButton());
     await waitFor(() => expect(replies(calls)).toHaveLength(1));

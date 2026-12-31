@@ -231,9 +231,10 @@ def test_hrule_bang_du_dong() -> None:
 
 # ---- 2. C5: mỗi luật một ca khớp + ca suýt khớp, gọi thẳng evaluate ----------------------------------------------
 
-REG_OWN: dict[str, FactValue] = {"device_registered": True, "device_owner_is_requester": True}
-REG_OTHER: dict[str, FactValue] = {"device_registered": True, "device_owner_is_requester": False}
-UNREG_OWN: dict[str, FactValue] = {"device_registered": False, "device_owner_is_requester": True}
+# Certificate validity is explicit in existing rule-isolation fixtures; old expected routes stay unchanged.
+REG_OWN: dict[str, FactValue] = {"device_registered": True, "device_owner_is_requester": True, "cert_status": "valid"}
+REG_OTHER: dict[str, FactValue] = {"device_registered": True, "device_owner_is_requester": False, "cert_status": "valid"}
+UNREG_OWN: dict[str, FactValue] = {"device_registered": False, "device_owner_is_requester": True, "cert_status": "valid"}
 UNREG_OTHER: dict[str, FactValue] = {"device_registered": False, "device_owner_is_requester": False}
 
 
@@ -298,7 +299,7 @@ LUAT_C5 = [
                  id="R19-suyt-probation-may-nguoi-khac"),  # P7 / G4-16
     pytest.param(_cl("R19", "suyt", CHECK, REG_OWN, khop="R16", decision=AUTO, requester=NV003),
                  id="R19-suyt-action-check-probation"),
-    # R20 — allow renew/reissue khi registered is_true, owner is_true, target_is_other is_false.
+    # R20 — giữ các điều kiện cũ và yêu cầu trạng thái chứng chỉ thuộc whitelist đã duyệt.
     pytest.param(_cl("R20", "khop", RENEW, REG_OWN, khop="R20", decision=AUTO), id="R20-khop-renew"),
     pytest.param(_cl("R20", "khop", REISSUE, REG_OWN, khop="R20", decision=AUTO), id="R20-khop-reissue"),
     pytest.param(_cl("R20", "suyt", RENEW, REG_OTHER, khop="", decision=E5),  # M-3h-1: chỉ điều kiện owner sai
@@ -405,6 +406,7 @@ SPEC_11_2 = {
          "conditions": {"all": [
             {"fact": "action.facts.device_registered", "op": "is_true"},
             {"fact": "action.facts.device_owner_is_requester", "op": "is_true"},
+            {"fact": "action.facts.cert_status", "op": "in", "value": ["valid", "expired", "none"]},
             {"fact": "ctx.target_is_other", "op": "is_false"}]},
          "description": "Cấp lại cho thiết bị đã đăng ký của chính người gửi"},
     ],
@@ -412,8 +414,8 @@ SPEC_11_2 = {
 
 
 def test_hrule_policy_json_khop_spec_11_2() -> None:
-    """phase3 11.2: config/policy.json có đúng business_hours và 5 luật R16–R20 như khối JSON của spec (T22a 4.7b: so 5 luật
-    theo id — file nay có thêm R01–R15; đếm đủ 20 luật ở h1 `test_policy_rules_all.py`)."""
+    """So business_hours và 5 luật R16–R20 của spec phase3 §11.2, với sửa đổi R20 ngày 31/12/2026.
+    Các luật VPN vẫn được so đúng toàn bộ theo ID, không bỏ điều kiện mới."""
     raw = json.loads((REPO / "config" / "policy.json").read_text(encoding="utf-8"))
     vpn = {"R16", "R17", "R18", "R19", "R20"}
     assert raw["business_hours"] == SPEC_11_2["business_hours"]
