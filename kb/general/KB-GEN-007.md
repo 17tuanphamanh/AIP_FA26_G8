@@ -1,10 +1,10 @@
 ---
 doc_id: KB-GEN-007
-version: 1
+version: 2
 request_type: general
 doc_type: howto
 owner: l1_lead
-updated_at: 2026-11-09
+updated_at: 2026-12-28
 sensitivity: internal
 enabled: true
 title: "Chuột, bàn phím hoặc tai nghe không hoạt động: tự kiểm tra và báo hỏng"
@@ -21,6 +21,14 @@ Nhiều trường hợp chuột, bàn phím hoặc tai nghe (thiết bị ngoạ
 3. Với thiết bị Bluetooth: mở "Settings", chọn "Bluetooth & devices", kiểm tra Bluetooth đang bật và thiết bị hiện trạng thái "Connected". Nếu không, chọn thiết bị, bấm "Remove device" rồi ghép nối lại.
 4. Khởi động lại máy tính.
 5. Thử thiết bị trên một máy tính khác. Nếu trên máy khác cũng không chạy, thiết bị đã hỏng.
+
+## Thử thiết bị ngoại vi trên máy tính khác giúp phân biệt điều gì?
+
+Với chuột, bàn phím hoặc tai nghe không hoạt động, thử cùng một thiết bị trên máy tính khác là cách so sánh để phân biệt sự cố ở chính thiết bị với sự cố liên quan đến máy tính ban đầu hoặc cách kết nối. Cần cắm hoặc ghép nối đúng trên cả hai máy trước khi so sánh kết quả.
+
+- Thiết bị hoạt động trên máy thứ hai: thiết bị vẫn có thể hoạt động. Hãy kiểm tra kết nối và thiết lập trên máy ban đầu; chưa đủ căn cứ để kết luận thiết bị hỏng.
+- Thiết bị vẫn không hoạt động trên máy thứ hai: kết quả này củng cố khả năng lỗi nằm ở thiết bị. Sau khi đã tự kiểm tra kết nối như mục trên, xem hướng dẫn báo hỏng bên dưới.
+- Chưa thử trên máy thứ hai: chưa thể kết luận nguyên nhân. Phép thử nhằm thu thêm căn cứ chứ không tự xác định rằng thiết bị đã hỏng.
 
 ## Bàn phím gõ sai ký tự hoặc không gõ được tiếng Việt
 
