@@ -107,7 +107,11 @@ _NEUTRAL = _word(
     r"(?:toi|minh|em) (?:dang su dung|can|muon)|toi|minh|em|la|o|tai|vao|tren|dang|giup|chon|voi|can|muon"
 )
 _SEPARATORS = re.compile(r"[\s,;:.!?()\[\]\"“”']+")
-_REDACTED_SECRET = re.compile(r"(?<!\w)(?:mat khau|mk|password) (?:la )?\[bi_mat_da_an\](?!\w)")
+# Consume only an exact already-redacted credential annotation. A raw value
+# or any extra request text must still fail the whole-utterance scope check.
+_REDACTED_SECRET = re.compile(
+    r"(?<!\w)(?:(?:mat khau|mk|password) (?:la )?|pass\s*:\s*)\[bi_mat_da_an\](?!\w)"
+)
 _FACT_ASSERTION = re.compile(r"(?<!\w)device_registered\s*=\s*(?:true|false)(?!\w)")
 _EMPLOYEE_CODE = re.compile(r"(?<![a-z0-9_.@-])nv[0-9]{3,5}(?![a-z0-9_@-])")
 # These replies communicate inability/uncertainty, not a different operation.

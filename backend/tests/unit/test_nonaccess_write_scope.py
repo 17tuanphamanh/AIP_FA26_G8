@@ -1,7 +1,11 @@
 """Cross-domain regression: a negated, informational or changed write must not happen."""
 import pytest
 from app.domain.states import S_CLARIFYING, S_ESCALATED
-from app.domain.write_scope import explicitly_guidance, negated_selected_action
+from app.domain.write_scope import (
+    bounded_nonaccess_reply,
+    explicitly_guidance,
+    negated_selected_action,
+)
 from tests.unit._t20b import classify, item, make_flow
 
 NEGATED = [
@@ -297,3 +301,15 @@ async def test_known_beneficiary_cannot_be_silently_reused_after_empty_extractor
     v = (await f.deliver(f.parent, S_CLARIFYING, {"kind": "user_reply", "actor_id": "nv001", "text": "của nv003"})).values
     assert v["status"] == S_ESCALATED and v["escalation_reason_detail"] == "scope_revision_ambiguous"
     assert not v.get("intended_action") and not v.get("approval_id") and not f.h.executor.calls
+
+
+@pytest.mark.parametrize(("reply", "expected"), [
+    ("máy LAP-0417, pass: [BÍ_MẬT_ĐÃ_ẨN]", True),
+    ("máy LAP-0417, pass: [BÍ_MẬT_ĐÃ_ẨN], chỉ hướng dẫn thôi", False),
+    ("máy LAP-0417, pass: [BÍ_MẬT_ĐÃ_ẨN], đổi sang máy LAP-0342", False),
+    ("máy LAP-0417, pass: không rõ", False),
+])
+def test_redacted_credential_annotation_does_not_change_scope(reply: str, expected: bool) -> None:
+    state = {"intent": "vpn", "slots": {"action": "renew_vpn_cert"}}
+    clean = {"device_id": "LAP-0417"}
+    assert bounded_nonaccess_reply(state, clean, clean, reply, prefixes=frozenset({"LAP"})) is expected
