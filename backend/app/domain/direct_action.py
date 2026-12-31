@@ -148,7 +148,9 @@ def explicit_direct_action(state: Mapping[str, Any]) -> DirectIntent | None:
             or (state.get("ctx_flags") or {}).get("target_is_other") is True or guidance_request(state)):
         return None
     raw = state.get("redacted_request")
-    proof = parse_direct_action(raw) if isinstance(raw, str) else None
+    if not isinstance(raw, str):
+        return None
+    proof = parse_direct_action(raw)
     slots = state.get("slots") or {}
     if (proof is None or state.get("intent") != proof.intent or slots.get("action") != proof.action
             or slots.get("target_user") not in {None, owner}

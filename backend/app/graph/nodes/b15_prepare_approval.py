@@ -60,15 +60,15 @@ from app.domain.requester_choice import CONSENT_STOP_NOTE
 from app.domain.states import S_ESCALATED, S_PENDING_APPROVAL
 from app.graph import effects
 from app.graph.context import current_run
-from app.graph.fakes import NodeDeps
-from app.graph.goto import goto
-from app.graph.nodes.b17_execute import (
+from app.graph.fact_recheck import (
     fact_recheck_calls,
     fresh_facts,
     same_recheck_target,
     watched_action_facts,
 )
-from app.graph.ports import ApprovalRow
+from app.graph.fakes import NodeDeps
+from app.graph.goto import goto
+from app.graph.ports import ApprovalRow, ToolResult
 from app.graph.requester_consent import (
     strict_access_record_matches,
     strict_active,
@@ -162,9 +162,12 @@ def make(deps: NodeDeps) -> NodeFn:
         results = await asyncio.gather(*(
             deps.directory.call(name, args, caller_step=CONSENT_RECHECK_STEP) for name, args in calls
         ), return_exceptions=True)
-        if any(isinstance(result, BaseException) for result in results):
-            return False
-        for uid, result in zip(people, results[:len(people)], strict=True):
+        verified_results: list[ToolResult] = []
+        for result in results:
+            if isinstance(result, BaseException):
+                return False
+            verified_results.append(result)
+        for uid, result in zip(people, verified_results[:len(people)], strict=True):
             data, err, _ = result
             if (err is not None or data is None or data.employment_status in {"disabled", "terminated"}
                     or getattr(getattr(data, "account", None), "enabled", True) is False):
@@ -175,7 +178,7 @@ def make(deps: NodeDeps) -> NodeFn:
                         return False
                 except (DomainError, ValidationError):
                     return False
-        reread_results = results[len(people):]
+        reread_results = verified_results[len(people):]
         if any(r.error is not None for r in reread_results) or not strict_access_record_matches(action, reread_results, selected=state.get("smart_scope_selected"), now=current_run().clock.now()):
             return False
         reread = fresh_facts(state, reread_results, requester.user_id)

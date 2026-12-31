@@ -112,7 +112,9 @@ def action_mode_receipt(state: Mapping[str, Any], now: datetime) -> NeedChoice |
         return None
     if isinstance(receipt, DirectActionModeReceipt):
         request = state.get("redacted_request")
-        proof = parse_direct_action(request) if isinstance(request, str) else None
+        if not isinstance(request, str):
+            return None
+        proof = parse_direct_action(request)
         slots = state.get("slots") or {}
         if (not receipt.requester_id or proof is None or not receipt.binds_request(request) or receipt.intent != proof.intent
                 or receipt.action_type != proof.action or receipt.fields != proof.fields

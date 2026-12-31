@@ -11,7 +11,6 @@ Chất lượng phân loại thật (LLM) — dồn mốc G, chưa đo.
 from pathlib import Path
 
 import pytest
-
 from app.api.tickets import TEXT_MAX
 from app.llm.context import estimate_tokens, render
 from app.llm.registry import PromptRegistry, load_prompts

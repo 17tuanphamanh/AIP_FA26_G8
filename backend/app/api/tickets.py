@@ -465,6 +465,7 @@ async def read_ticket(
             and row.requester_id == p.user_id
         ),
         strict_can_withdraw=(waiting_for == "approval" and row.requester_id == p.user_id
+                             and isinstance(consent, dict)
                              and isinstance(read_action_consent(consent), StrictActionConsent)
                              and consent.get("selected") == "confirmed"),
         handling=handling, settled=settled, display_status=shown,

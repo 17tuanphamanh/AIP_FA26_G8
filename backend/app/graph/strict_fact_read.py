@@ -279,7 +279,7 @@ async def _read_account(
     state: Mapping[str, Any], deps: NodeDeps, account: str
 ) -> FactRead:
     event = "strict_account_status"
-    tools = ("ad_get_user",)
+    tools: tuple[str, ...] = ("ad_get_user",)
     requester = await _fresh_requester(state, deps)
     if requester is None:
         return _answer(
@@ -337,7 +337,7 @@ async def _acl_record(
     state: Mapping[str, Any], deps: NodeDeps, path: str
 ) -> tuple[PermissionEntry | None, str, tuple[str, ...]]:
     requester = await _fresh_requester(state, deps)
-    tools = ("ad_get_user",)
+    tools: tuple[str, ...] = ("ad_get_user",)
     if requester is None:
         return None, "identity_unavailable", tools
     meta = deps.action_metadata["access"]
@@ -472,7 +472,7 @@ async def _read_software(
     read_only: bool,
 ) -> FactRead | None:
     event = "strict_installed_status"
-    tools = ("ad_get_user",)
+    tools: tuple[str, ...] = ("ad_get_user",)
     requester = await _fresh_requester(state, deps)
     unavailable = "Mình chưa xác minh được phần mềm đã cài trên thiết bị của bạn. Chưa cài hoặc thay đổi gì."
     if requester is None:
@@ -642,7 +642,7 @@ def classify_fact_read(
     original = state.get("redacted_request")
     if not isinstance(original, str):
         return None
-    normalized = _normalized(text if contextual else original)
+    normalized = _normalized(text if text is not None else original)
     if normalized is None:
         return None
     folded = _fold(normalized)

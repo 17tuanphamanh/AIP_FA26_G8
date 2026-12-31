@@ -201,7 +201,7 @@ def access_revision(state: Mapping[str, Any], text: str) -> dict[str, str] | Non
             clean["resource_path"] = path
         return clean
     lowered = " ".join(fold_diacritics(without_paths.casefold()).split()).rstrip(" .?!")
-    changed_days = days - {int(old)} if has_old_duration else set()
+    changed_days = days - {int(old)} if isinstance(old, str) and has_old_duration else set()
     action_conflict = any(cue.search(lowered) for kind, cue in _ACCESS_CUE.items() if kind != action)
     levels = _level_evidence(without_paths)
     old_level = slots.get("permission_level")
@@ -304,7 +304,7 @@ async def _read_own(state: Mapping[str, Any], deps: NodeDeps) -> tuple[str, str]
 async def answer_own_folders(state: Any, text: str, deps: NodeDeps) -> dict[str, Any]:
     """Leave intent, slots, current question count and pending action untouched, including over-limit durations."""
     run = current_run()
-    last_q = next((m for m in reversed(state.get("conversation") or ()) if m.get("kind") == "question"), {})
+    last_q: Mapping[str, Any] = next((m for m in reversed(state.get("conversation") or ()) if m.get("kind") == "question"), {})
     deadline = await deps.approvals.open_deadline(state["ticket_id"], "clarify")
     # A worker may have already marked an expired generation fired while a crashed turn was recovering.
     # The saved question deadline is only used as proof of expiry; it never authorizes another read.

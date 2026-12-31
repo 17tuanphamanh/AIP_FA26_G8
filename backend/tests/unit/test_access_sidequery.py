@@ -1,6 +1,5 @@
 """Two live graph turns with the group's Vietnamese inputs, deterministic providers and seed services."""
 import pytest
-
 from app.domain.states import S_CLARIFYING, S_ESCALATED
 from app.graph.access_hint import wants_own_folders
 from tests.unit._t20b import classify, item, make_flow

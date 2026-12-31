@@ -155,18 +155,18 @@ def test_every_entry_to_exit_pair_passes_is_allowed() -> None:
                 if event in {"strict_fact_read_requested", "strict_fact_read_deferred"}:
                     initial = event == "strict_fact_read_requested"
                     assert node == ("b10_route" if initial else "b11_slots")
-                    before = {**view, "strict_transaction_required": True,
+                    read_before = {**view, "strict_transaction_required": True,
                               "strict_fact_read_phase": None if initial else "pending"}
-                    fields = {"strict_fact_read_phase": "pending" if initial else "checked"}
+                    read_fields = {"strict_fact_read_phase": "pending" if initial else "checked"}
                     if frm == to == states.S_RETRIEVING:
-                        states.check_transition(before, frm, to, step=step, event=event, fields=fields)
+                        states.check_transition(read_before, frm, to, step=step, event=event, fields=read_fields)
                         with pytest.raises(states.IllegalTransition):
-                            states.check_transition(before, frm, to, step=step, event=event)
+                            states.check_transition(read_before, frm, to, step=step, event=event)
                         with pytest.raises(states.IllegalTransition):
-                            states.check_transition({**before, "intended_action": {}}, frm, to, step=step, event=event, fields=fields)
+                            states.check_transition({**read_before, "intended_action": {}}, frm, to, step=step, event=event, fields=read_fields)
                     else:
                         with pytest.raises(states.IllegalTransition):
-                            states.check_transition(before, frm, to, step=step, event=event, fields=fields)
+                            states.check_transition(read_before, frm, to, step=step, event=event, fields=read_fields)
                     continue
                 if is_allowed(view, frm, to):
                     continue
@@ -192,8 +192,8 @@ def test_every_entry_to_exit_pair_passes_is_allowed() -> None:
                         action_hash=hash_action(action), policy_hash="a"*64, rule_id="R20",
                         within_business_hours=True, target_is_other=False,
                     )
-                    before = {**view, "ticket_id": "t1", "requester_context": {"user_id": "nv001"}, "intended_action": action}
-                    fields = {"action_consent": receipt.model_dump(mode="json"),
+                    before: dict[str, Any] = {**view, "ticket_id": "t1", "requester_context": {"user_id": "nv001"}, "intended_action": action}
+                    fields: dict[str, Any] = {"action_consent": receipt.model_dump(mode="json"),
                               "risk": {"decided_by": "rule", "policy_decision": "allow", "route": "AUTO", "matched_rule_id": "R20"}}
                     states.check_transition(before, frm, to, step=step, event=event, fields=fields)
                     with pytest.raises(states.IllegalTransition):

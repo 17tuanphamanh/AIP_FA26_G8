@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 import yaml
-
 from app.domain.states import (
     S_ASSESSING,
     S_CLARIFYING,

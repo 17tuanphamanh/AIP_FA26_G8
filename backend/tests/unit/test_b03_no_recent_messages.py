@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 import yaml
-
 from app.llm.context import check_variables, render
 from app.llm.errors import PromptVariableError
 from app.llm.registry import load_prompts

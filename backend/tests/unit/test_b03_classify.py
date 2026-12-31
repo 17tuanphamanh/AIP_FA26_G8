@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 import yaml
-
 from app.core.clock import FakeClock
 from app.domain.facts import FACT_KEYS
 from app.domain.states import S_CLARIFYING, S_CLASSIFYING, S_DIAGNOSING, S_ESCALATED

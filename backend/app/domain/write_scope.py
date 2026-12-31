@@ -162,6 +162,7 @@ def negated_selected_action(text: str, intent: str, action: str | None) -> bool:
 
 
 def _consume_value(text: str, key: str, value: str) -> str:
+    pattern: re.Pattern[str] | None
     if key == "device_id":
         if (match := re.fullmatch(r"([A-Za-z]{2,4})-([0-9]{3,5})", value)) is None:
             return text

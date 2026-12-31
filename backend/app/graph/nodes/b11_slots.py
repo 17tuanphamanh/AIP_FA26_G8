@@ -94,7 +94,13 @@ from app.domain.slot_text import (
     full_access_question,
     scrub_slot_keys,
 )
-from app.domain.states import S_ASSESSING, S_CLARIFYING, S_CONFIRMING, S_ESCALATED, S_RETRIEVING
+from app.domain.states import (
+    S_ASSESSING,
+    S_CLARIFYING,
+    S_CONFIRMING,
+    S_ESCALATED,
+    S_RETRIEVING,
+)
 from app.domain.strict_scope import (
     foreign_personal_account_read_blocked,
     potential_write,
@@ -321,7 +327,8 @@ def make(deps: NodeDeps) -> NodeFn:
         if module is not None and unlock_not_needed(state, slots, facts):  # D-81: không dựng Action, hỏi câu cố định
             if strict_enabled(state, deps.strict_requester_transactions):
                 # Verified own exact account is not locked. Do not turn a needless unlock into a reset.
-                label = {"ad": "AD", "email": "email", "erp": "ERP"}.get(slots.get("account_type"), "đã chọn")
+                account_type = slots.get("account_type")
+                label = {"ad": "AD", "email": "email", "erp": "ERP"}.get(account_type, "đã chọn") if isinstance(account_type, str) else "đã chọn"
                 text = f"Mình đã kiểm tra: tài khoản {label} của bạn hiện không bị khóa, nên không cần mở khóa. Chưa thực hiện thao tác nào. Nếu muốn đặt lại mật khẩu, hãy tạo yêu cầu mới."
                 if deps.output_guard.violation(text) is None and not state.get("action_consent"):
                     run = current_run()
@@ -350,7 +357,9 @@ def make(deps: NodeDeps) -> NodeFn:
         record_ok = strict_access_record_matches(action, results, selected=selected, now=current_run().clock.now()) if strict else True
         if strict and wrong_level:
             names = {"read": "chỉ đọc (read)", "write": "chỉnh sửa (write)", "full": "toàn quyền (full)"}
-            requested, observed = names.get(explicit_level), names.get(facts.get("existing_permission_level"))
+            existing_level = facts.get("existing_permission_level")
+            requested = names.get(explicit_level) if isinstance(explicit_level, str) else None
+            observed = names.get(existing_level) if isinstance(existing_level, str) else None
             msg = (f"Bạn yêu cầu quyền {requested}; quyền hiện có là {observed}. Mình chưa gia hạn và không tự đổi mức quyền. "
                    "Hãy tạo yêu cầu mới nếu cần mức quyền khác.") if requested and observed else ""
             private = [{**rejection_msg(msg, None), "origin": "access_level_mismatch"}] if msg and deps.output_guard.violation(msg) is None else []
@@ -458,7 +467,7 @@ def make(deps: NodeDeps) -> NodeFn:
             if hint is not None:
                 info["smart_scope"] = hint.outcome
                 if hint.limit_stop and deps.output_guard.violation(hint.text) is None:
-                    fields = {"conversation": [{**rejection_msg(hint.text, None), "origin": "access_limit_verified"}],
+                    fields: dict[str, Any] = {"conversation": [{**rejection_msg(hint.text, None), "origin": "access_limit_verified"}],
                               "missing_slots": [], "intended_action": None, "action_plan_hash": None, "smart_scope_options": None,
                               "strict_transaction_required": True, "strict_mode_selected": None, "strict_mode_receipt": None}
                     if hint.outcome == "over_limit_no_route":

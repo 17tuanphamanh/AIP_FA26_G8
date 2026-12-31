@@ -291,10 +291,10 @@ def check_transition(
     if (frm, to, step, event) == (S_CLARIFYING, S_CONFIRMING, "B11", "strict_approval_status_answered"):
         from app.domain.strict_read_inquiry import read_approval_inquiry
 
-        previous = read_approval_inquiry(state.get("strict_approval_inquiry"))
+        previous_inquiry = read_approval_inquiry(state.get("strict_approval_inquiry"))
         view = {**state, **(fields or {})}
-        if (previous is not None and previous.ticket_id == view.get("ticket_id")
-                and previous.requester_id == _field(view.get("requester_context"), "user_id")
+        if (previous_inquiry is not None and previous_inquiry.ticket_id == view.get("ticket_id")
+                and previous_inquiry.requester_id == _field(view.get("requester_context"), "user_id")
                 and view.get("strict_approval_inquiry") is None and view.get("strict_transaction_required") is True
                 and view.get("need_type") == "info" and view.get("intended_action") is None
                 and view.get("action_consent") is None and view.get("approval_id") is None):

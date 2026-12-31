@@ -353,10 +353,11 @@ def make(deps: NodeDeps) -> NodeFn:
             state, "deadline_set", deps.deadlines.set, state["ticket_id"], "clarify", deadline, run.turn_id,
             step="B12", sub="requester_confirmation",
         )  # fmt: skip
+        strict_fields: dict[str, Any] = {"strict_transaction_required": True} if strict else {}
         return await goto(
             state, S_CLARIFYING, next_node="clarify_wait", step="B12", event="requester_confirmation_asked",
             risk=decision, action_consent=receipt.model_dump(mode="json"), requester_confirm_required=True,
-            **({"strict_transaction_required": True} if strict else {}),
+            **strict_fields,
             audit_detail={**detail, "consent": "awaiting", "action_hash": receipt.action_hash,
                           **({"strict_transaction": True} if strict else {})},
             conversation=[{**question_msg(text, ref), "origin": "action_consent"}],

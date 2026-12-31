@@ -160,7 +160,7 @@ async def selected_folder_question(state: Mapping[str, Any], text: str, deps: No
     row = rows[0]
     now = current_run().clock.now()
     level = {"read": "chỉ đọc (read)", "write": "chỉnh sửa (write)", "full": "toàn quyền (full)"}[row.level]
-    if not active_finite_record(row, now, (state.get("slots") or {}).get("permission_level")):
+    if row.expires_at is None or not active_finite_record(row, now, (state.get("slots") or {}).get("permission_level")):
         return SelectedFolderQuestion(path, f"Quyền đã ghi nhận của bạn là {level}, nhưng không xác minh được quyền có thời hạn đang hiệu lực và đúng mức yêu cầu; chưa gia hạn.", None)
     metadata = proposal_metadata("resource_path", path, ((path, row.level, row.expires_at.isoformat()),), provenance="explicit_side_scope")
     old = state.get("smart_scope_options") or {}
@@ -208,7 +208,7 @@ async def specific_folder_read(state: Mapping[str, Any], text: str, deps: NodeDe
         return answer, False
     # Never renumber. Unchanged exact snapshot is safe to keep; a missing/changed record clears all options.
     current = {p.path: (p.level, p.expires_at.isoformat()) for p in data.root
-               if active_finite_record(p, current_run().clock.now(), None) and sum(r.path == p.path for r in data.root) == 1}
+               if p.expires_at is not None and active_finite_record(p, current_run().clock.now(), None) and sum(r.path == p.path for r in data.root) == 1}
     unchanged = all(len(r) == 3 and current.get(r[0]) == (r[1], r[2]) for r in prior)
     return answer, unchanged
 
@@ -308,14 +308,17 @@ async def _folder_hint(state: Mapping[str, Any], deps: NodeDeps) -> ScopeHint:
     show = paths[:MAX_OPTIONS]
     text = note + "Mình đã kiểm tra quyền hiện có phù hợp của bạn. " + ("Chọn số để xác định thư mục gia hạn:\n" if len(show) > 1 else "Có một thư mục phù hợp; chọn 1 để dùng thư mục này:\n")
     by_path = {p.path: p for p in candidates}
+    expires_by_path = {p.path: p.expires_at for p in candidates if p.expires_at is not None}
+    if any(v not in expires_by_path for v in show):
+        return ScopeHint("Mình chưa xác minh được quyền thư mục của bạn; không thể đề xuất đường dẫn từ dữ liệu hiện tại.", field, outcome="no_current_grants")
     tz = ZoneInfo(deps.business_hours.tz)
     labels = {"read": "chỉ đọc", "write": "chỉnh sửa", "full": "toàn quyền"}
-    text += "\n".join(f"{i}. {v} ({labels[by_path[v].level]}, hết hạn {by_path[v].expires_at.astimezone(tz):%d/%m/%Y}{', cần IT duyệt' if policy_by_path.get(v) == 'approval_required' else ''})"
+    text += "\n".join(f"{i}. {v} ({labels[by_path[v].level]}, hết hạn {expires_by_path[v].astimezone(tz):%d/%m/%Y}{', cần IT duyệt' if policy_by_path.get(v) == 'approval_required' else ''})"
                       for i, v in enumerate(show, 1))
     if len(paths) > len(show):
         text += f"\nHiển thị {len(show)}/{len(paths)}; nếu cần thư mục khác hãy nhập đúng đường dẫn."
     return ScopeHint(text, field, tuple(show), propose_unique=(complete and len(paths) == 1 and policy_by_path.get(paths[0]) in {"allow", "approval_required"}),
-                     acl_snapshots=tuple((v, by_path[v].level, by_path[v].expires_at.isoformat()) for v in show))
+                     acl_snapshots=tuple((v, by_path[v].level, expires_by_path[v].isoformat()) for v in show))
 
 
 async def _device_hint(state: Mapping[str, Any], deps: NodeDeps) -> ScopeHint:

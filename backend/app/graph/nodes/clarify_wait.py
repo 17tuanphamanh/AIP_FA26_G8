@@ -103,7 +103,7 @@ def make(deps: NodeDeps) -> NodeFn:
     async def clarify_wait(state: Any) -> dict[str, Any]:
         ev = interrupt({"wait": "clarify"})
         strict = strict_enabled(state, deps.strict_requester_transactions)
-        invalidated = {"strict_transaction_required": True, "strict_mode_selected": None, "strict_mode_receipt": None} if strict else {}
+        invalidated: dict[str, Any] = {"strict_transaction_required": True, "strict_mode_selected": None, "strict_mode_receipt": None} if strict else {}
         raw = str(ev.get("text") or "")
         if (hit := screen_event(raw, ev)) is not None:  # 3-Q3: trước mọi nhánh, trước khi che hay gửi LLM; D-92: cả bản gốc
             await effects.once(
@@ -172,20 +172,20 @@ def make(deps: NodeDeps) -> NodeFn:
         text = deps.privacy.redact_text(raw).text  # P3: từ đây chỉ dùng bản ĐÃ CHE
         if state.get("need_choice") is not None:
             pending = read_need_choice(state["need_choice"])
-            selected = pending.choose(
+            selected_mode = pending.choose(
                 text, ticket_id=state["ticket_id"], actor_id=ev.get("actor_id"), now=current_run().clock.now(),
             ) if pending is not None and ev.get("kind") == "user_reply" else None
-            if pending is None or selected is None:
+            if pending is None or selected_mode is None:
                 return await goto(
                     state, S_ESCALATED, next_node="b20_audit", step="B11", event="need_choice_invalid",
                     exit_code=ExitCode.E4.value, escalation_reason_detail="clarification_exhausted", need_choice=None, **invalidated,
                 )  # fmt: skip
-            mode = {"strict_transaction_required": True, "strict_mode_selected": selected, "strict_mode_receipt": None} if strict else {}
+            mode: dict[str, Any] = {"strict_transaction_required": True, "strict_mode_selected": selected_mode, "strict_mode_receipt": None} if strict else {}
             return await goto(
                 state, S_RETRIEVING, next_node="b10_route", step="B11", event="need_choice_selected",
-                need_choice=pending.model_copy(update={"selected": selected}).model_dump(mode="json"),
-                audit_detail={"selected_mode": selected},
-                conversation=[user_msg("Hướng dẫn" if selected == "info" else "Thực hiện")], **mode,
+                need_choice=pending.model_copy(update={"selected": selected_mode}).model_dump(mode="json"),
+                audit_detail={"selected_mode": selected_mode},
+                conversation=[user_msg("Hướng dẫn" if selected_mode == "info" else "Thực hiện")], **mode,
             )  # fmt: skip
         if state.get("triage") == "waiting":  # Q1: trả lời câu hỏi phân loại → về B2 với câu ghép (không LLM ở đây)
             combined, trimmed = combine_triage(str(state["redacted_request"]), text)
@@ -281,7 +281,7 @@ def make(deps: NodeDeps) -> NodeFn:
                     )
 
         if receipt is None or selected != "confirmed" or not strict_bound:
-            invalidated = ({
+            invalidated: dict[str, Any] = ({
                 "strict_transaction_required": True, "strict_mode_selected": None, "strict_mode_receipt": None,
                 "action_consent": None, "intended_action": None, "action_plan_hash": None,
             } if strict else {})
@@ -307,13 +307,14 @@ def make(deps: NodeDeps) -> NodeFn:
         updated = receipt.model_copy(update={"selected": "cancelled"}) if cancelled else receipt
         message = {**rejection_msg(text, ref), "origin": f"requester_{outcome}"}
         messages = [user_msg("Hủy thao tác"), message] if cancelled else [message]
+        closed_fields: dict[str, Any] = ({"strict_transaction_required": True, "strict_mode_selected": None, "strict_mode_receipt": None,
+                                         "intended_action": None, "action_plan_hash": None}
+                                        if isinstance(receipt, StrictActionConsent) else {})
         return await goto(
             state, S_REJECTED, next_node="b20_audit", step="B11", event="requester_confirmation_closed",
             action_consent=updated.model_dump(mode="json"), consent_stop=outcome,
             risk=None, close_reason=None, exit_code=None, conversation=messages,
-            **({"strict_transaction_required": True, "strict_mode_selected": None, "strict_mode_receipt": None,
-                "intended_action": None, "action_plan_hash": None}
-               if isinstance(receipt, StrictActionConsent) else {}),
+            **closed_fields,
             audit_detail={"consent": outcome, "write_calls": 0},
         )  # fmt: skip
 
